@@ -348,6 +348,10 @@ impl App {
                 r.set_spill(gl, frame.spill.as_ref());
             }
             (self.shown, self.shown_open) = (frame.shape, frame.open);
+            if self.phone.is_some() && self.status.is_none() {
+                // Shows up in logcat, since a phone's screen has no room for it.
+                eprintln!("first water: detail {}, {:.0} ms a step", frame.res, frame.took.as_secs_f32() * 1e3);
+            }
             self.status = Some((frame.res, frame.particles, frame.took));
             self.buffer = frame.field;
             self.waiting = false;

@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 const SIZES: [usize; 8] = [24, 28, 32, 40, 48, 56, 64, 80];
 /// How long a step may take when the detail is chosen automatically.
 const BUDGET: Duration = Duration::from_millis(9);
+/// How long trying that out may take.
+const PATIENCE: Duration = Duration::from_millis(600);
 
 pub enum Order {
     /// Start over with this many cells per side of the grid, or as many as this computer can manage.
@@ -95,13 +97,14 @@ pub fn best_size(shape: Shape, level: f32, turn: Quat) -> usize {
     let mut s = Solver::new(shape, trial, level, turn);
     let forces = Forces { gravity: 10.0, ..Default::default() };
     let pose = Pose { turn, velocity: [0.0; 3], offset: [0.0; 3] };
-    let mut times: Vec<_> = (0..24)
-        .map(|_| {
-            let start = Instant::now();
-            s.tick(1.0 / 60.0, pose, forces);
-            start.elapsed()
-        })
-        .collect();
+    // Slow machines show it soon; don't keep them waiting for all 24 steps.
+    let begin = Instant::now();
+    let mut times = Vec::new();
+    while times.len() < 24 && (times.len() < 3 || begin.elapsed() < PATIENCE) {
+        let start = Instant::now();
+        s.tick(1.0 / 60.0, pose, forces);
+        times.push(start.elapsed());
+    }
     times.sort();
     let typical = times[times.len() / 2].as_secs_f32();
     let fits = |res: &&usize| typical * (**res as f32 / trial as f32).powi(3) < BUDGET.as_secs_f32();
