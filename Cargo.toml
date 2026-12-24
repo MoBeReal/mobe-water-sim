@@ -1,9 +1,10 @@
 [package]
 name = "mobe-water-sim"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 rust-version = "1.95"
 description = "Water in glass vessels that you can turn and pour: a real-time 3D fluid simulation."
+repository = "https://github.com/MoBeReal/mobe-water-sim"
 license = "MIT"
 
 [dependencies]
@@ -12,6 +13,10 @@ eframe = { version = "0.38", default-features = false, features = ["default_font
 egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
+
+# Used by build.rs to give the .exe its icon on Windows.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = 3

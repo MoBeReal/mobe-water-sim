@@ -3,13 +3,23 @@
 Blue water in a glass vessel that you can turn with the mouse: a cube, sphere, egg, capsule, cylinder, cone, donut,
 hourglass, wine bottle or vase. The water is a real-time 3D fluid simulation.
 
-## Run it
+![An open wine bottle, upside down, pouring water onto the floor](docs/screenshot.png)
+
+## Download
+
+Get the latest `MoBeWaterSim-…-windows-x64.exe` from [Releases](https://github.com/MoBeReal/mobe-water-sim/releases). There's
+nothing to install: put it anywhere and double-click it. Windows may warn about an unknown publisher the first time, because the
+program isn't digitally signed: choose **More info**, then **Run anyway**.
+
+You need a graphics card with OpenGL 3.3, which almost any PC from the last ten years has.
+
+## Build it yourself
 
 ```
 cargo run --release
 ```
 
-You need Rust 1.95 or newer and a graphics card with OpenGL 3.3. The finished program is `target\release\mobe-water-sim.exe`.
+You need Rust 1.95 or newer. The program is written to `target\release\mobe-water-sim.exe`.
 
 ## Controls
 
@@ -65,6 +75,18 @@ written from the same numbers, and the tests then try the new vessel too: `cargo
 `cargo test --release` checks that the water settles flat, keeps its volume, survives hard spinning and
 drains through the hourglass.
 `cargo run --release --example bench` times the solver.
+
+## Releases
+
+GitHub builds and tests every push to `main` (see `.github/workflows/build.yml`). To publish a release, change the version in
+`Cargo.toml`, run `cargo build` so that `Cargo.lock` follows, commit, and push a matching tag:
+
+```
+git tag v0.5.2
+git push origin main v0.5.2
+```
+
+GitHub then publishes a release with the `.exe` attached. It stops if the tag doesn't match the version.
 
 ## License
 
