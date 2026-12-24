@@ -13,6 +13,9 @@ program isn't digitally signed: choose **More info**, then **Run anyway**.
 
 You need a graphics card with OpenGL 3.3, which almost any PC from the last ten years has.
 
+On an Android phone or tablet, open `MoBeWaterSim-…-android.apk` from the same page. Android asks you to allow installing apps
+from your browser the first time. You need Android 8 or newer and a 64-bit phone with OpenGL ES 3.0.
+
 ## Build it yourself
 
 ```
@@ -20,6 +23,17 @@ cargo run --release
 ```
 
 You need Rust 1.95 or newer. The program is written to `target\release\mobe-water-sim.exe`.
+
+For Android you also need [Android Studio](https://developer.android.com/studio), with NDK 28.2.13676358 from its SDK Manager:
+
+```
+rustup target add aarch64-linux-android x86_64-linux-android
+cd android
+gradlew installRelease
+```
+
+This builds the app and puts it on the phone that is plugged in. You can also open the `android` folder in Android Studio and
+press Run. `cargo run --release --example phone` tries the phone layout on a computer.
 
 ## Controls
 
@@ -34,6 +48,15 @@ You need Rust 1.95 or newer. The program is written to `target\release\mobe-wate
 | F | Turn over, to restart the hourglass or to pour |
 | O | Take the top off, or put it back |
 | F11 | Full screen |
+
+On a phone:
+
+| Touch | What it does |
+| --- | --- |
+| Drag with one finger | Turn it; let go while moving to spin it |
+| Two fingers | Pinch to zoom, twist to roll |
+| Tilt the phone | The water stays level; turn this off with **More**, **Follow tilt** |
+| Back | Put away what is open, then leave |
 
 **Detail** sets how many particles there are. "Automatic" times your computer at start-up and picks the largest size it can
 run smoothly. If the simulation can't keep up, the water moves in slow motion; choose a lower detail.
@@ -70,6 +93,7 @@ written from the same numbers, and the tests then try the new vessel too: `cargo
 | `src/lamps.rs` | The Lights window and the handles in the picture |
 | `src/app.rs` | The window, mouse, keys and controls (egui) |
 | `src/math.rs` | Vectors and rotations |
+| `android/` | The Android app around it: `native` starts the Rust side, `MainActivity.java` reads the tilt |
 | `shaders/` | `optics.glsl` follows light through glass, air and water |
 
 `cargo test --release` checks that the water settles flat, keeps its volume, survives hard spinning and
@@ -86,7 +110,13 @@ git tag v0.5.2
 git push origin main v0.5.2
 ```
 
-GitHub then publishes a release with the `.exe` attached. It stops if the tag doesn't match the version.
+GitHub then publishes a release with the `.exe` and the `.apk` attached. It stops if the tag doesn't match the version.
+
+Android only installs an update that is signed with the same key as the version before. To sign releases with your own key, make
+one with `keytool -genkeypair -v -keystore key.jks -alias water -keyalg RSA -validity 10000`, keep it safe and private, and add
+these secrets to the repository on GitHub: `ANDROID_KEYSTORE_BASE64` (the file, encoded with `base64 -w0 key.jks`),
+`ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Without them every build gets a throwaway key, and the old version has to be
+uninstalled before a new one goes on.
 
 ## License
 

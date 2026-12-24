@@ -1188,9 +1188,21 @@ version = "0.5.2"
 dependencies = [
  "eframe",
  "egui",
+ "half",
  "rayon",
  "serde",
  "winresource",
+]
+
+[[package]]
+name = "mobe-water-sim-android"
+version = "0.0.0"
+dependencies = [
+ "android-activity",
+ "eframe",
+ "jni",
+ "mobe-water-sim",
+ "rayon",
 ]
 
 [[package]]

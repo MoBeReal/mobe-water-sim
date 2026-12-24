@@ -1,9 +1,9 @@
 //! Everything for arranging the lamps: handles in the picture, and the Lights window.
 
+use crate::lights::{HIGHEST, LOWEST, Light, MAX_LIGHTS, NEW_COLOURS, REACH, presets};
+use crate::math::Vec3;
+use crate::render::Camera;
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Slider, Stroke, Vec2};
-use mobe_water_sim::lights::{HIGHEST, LOWEST, Light, MAX_LIGHTS, NEW_COLOURS, REACH, presets};
-use mobe_water_sim::math::Vec3;
-use mobe_water_sim::render::Camera;
 
 /// Width of the Lights window's contents.
 pub const WIDTH: f32 = 262.0;
@@ -13,6 +13,8 @@ pub struct LightPanel {
     selected: usize,
     /// The lamp being dragged on the map.
     grabbed: Option<usize>,
+    /// Arranged for a phone.
+    phone: bool,
 }
 
 fn to_colour(c: Vec3) -> Color32 {
@@ -42,6 +44,10 @@ fn dot(painter: &egui::Painter, at: Pos2, radius: f32, i: usize, light: &Light, 
 }
 
 impl LightPanel {
+    pub fn new(phone: bool) -> Self {
+        Self { phone, ..Default::default() }
+    }
+
     /// Draws a handle on every lamp in the picture. Lamps outside the picture wait at its edge.
     /// Dragging moves a lamp across the screen; with Shift, dragging up or down moves it away or nearer.
     pub fn handles(&mut self, ui: &egui::Ui, area: Rect, covered: Vec2, camera: &Camera, lights: &mut [Light]) {
@@ -121,7 +127,8 @@ impl LightPanel {
             ui.spacing_mut().button_padding = Vec2::new(6.0, 4.0);
             ui.spacing_mut().item_spacing.x = 4.0;
             for (name, room, lamps) in presets() {
-                if ui.small_button(name).on_hover_text("Replaces your lights with this arrangement").clicked() {
+                let button = if self.phone { egui::Button::new(name) } else { egui::Button::new(name).small() };
+                if ui.add(button).on_hover_text("Replaces your lights with this arrangement").clicked() {
                     (*lights, *ambient, self.selected) = (lamps, room, 0);
                 }
             }
@@ -141,7 +148,10 @@ impl LightPanel {
                     self.selected = i;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Remove").clicked() {
+                    if ui
+                        .add(if self.phone { egui::Button::new("Remove") } else { egui::Button::new("Remove").small() })
+                        .clicked()
+                    {
                         remove = Some(i);
                     }
                 });
@@ -167,10 +177,10 @@ impl LightPanel {
         if let Some(light) = lights.get_mut(self.selected) {
             ui.label(RichText::new(format!("Light {}", self.selected + 1)).strong());
             let mut percent = light.brightness * 100.0;
-            row(ui, "Brightness", Slider::new(&mut percent, 0.0..=300.0).suffix("%").fixed_decimals(0));
+            row(ui, "Brightness", self.phone, Slider::new(&mut percent, 0.0..=300.0).suffix("%").fixed_decimals(0));
             light.brightness = percent / 100.0;
             let [x, mut y, z] = light.position;
-            if row(ui, "Height", Slider::new(&mut y, LOWEST..=HIGHEST).fixed_decimals(1)) {
+            if row(ui, "Height", self.phone, Slider::new(&mut y, LOWEST..=HIGHEST).fixed_decimals(1)) {
                 light.move_to([x, y, z]);
             }
         }
@@ -179,7 +189,7 @@ impl LightPanel {
             ui.separator();
         }
         let mut percent = *ambient * 100.0;
-        row(ui, "Room light", Slider::new(&mut percent, 0.0..=150.0).suffix("%").fixed_decimals(0));
+        row(ui, "Room light", self.phone, Slider::new(&mut percent, 0.0..=150.0).suffix("%").fixed_decimals(0));
         *ambient = percent / 100.0;
     }
 
@@ -221,15 +231,15 @@ impl LightPanel {
     }
 }
 
-/// A labelled slider. True when it was moved.
-fn row(ui: &mut egui::Ui, label: &str, slider: Slider<'_>) -> bool {
+/// A labelled slider. True when it was moved. On a phone its number can't be typed, so that no keyboard opens.
+fn row(ui: &mut egui::Ui, label: &str, phone: bool, slider: Slider<'_>) -> bool {
     ui.horizontal(|ui| {
         let left = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(Vec2::new(78.0, 24.0), left, |ui| {
             ui.set_min_width(78.0);
             ui.label(label);
         });
-        ui.add(slider).changed()
+        ui.add(slider.show_value(!phone)).changed()
     })
     .inner
 }
