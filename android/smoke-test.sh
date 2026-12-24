@@ -12,12 +12,26 @@ picture() {
     adb exec-out screencap -p > "$out/$1.png"
 }
 
+# Fails unless there is water in the vessel: at least 3 % of the screen is clearly blue.
+water() {
+    adb exec-out screencap | python3 -c '
+import struct, sys
+raw = sys.stdin.buffer.read()
+w, h = struct.unpack("<II", raw[:8])
+pixels = raw[-w * h * 4:]
+red, blue = pixels[0::4], pixels[2::4]
+share = sum(b > r + 60 for r, b in zip(red, blue)) / (w * h)
+print(f"Water covers {share:.1%} of the screen")
+sys.exit(share < 0.03)'
+}
+
 adb install -r "$apk"
 adb logcat -c
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell am start -W -n "$app/.MainActivity"
 sleep 40 # emulators draw slowly
 picture start
+water
 
 # Tilt it, if this is an emulator.
 if adb emu sensor set acceleration 4.9:8.5:0 > /dev/null; then
@@ -33,6 +47,7 @@ sleep 3
 adb shell am start -W -n "$app/.MainActivity"
 sleep 10
 picture returned
+water
 
 # Back leaves the app.
 adb shell input keyevent BACK
@@ -49,6 +64,7 @@ adb shell am force-stop "$app"
 adb shell am start -W -n "$app/.MainActivity"
 sleep 25
 picture restarted
+water
 
 if adb logcat -d | grep -E "FATAL EXCEPTION|panicked at|Fatal signal|MoBe Water Sim needs"; then
     echo "Something went wrong; see logcat.txt"
