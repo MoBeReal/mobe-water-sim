@@ -119,7 +119,7 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.txt 2>&1 &
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { cat emulator.txt; exit 1; }
-          android/smoke-test.sh MoBeWaterSim-*-android.apk pictures
+          android/smoke-test.sh MoBeWaterSim-*-android.apk pictures || { tail -40 emulator.txt; exit 1; }
 
       - uses: actions/upload-artifact@v4
         if: always()

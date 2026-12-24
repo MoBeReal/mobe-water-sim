@@ -4,7 +4,20 @@
 set -euo pipefail
 apk=$1 out=$2 app=io.github.mobereal.watersim
 mkdir -p "$out"
-trap 'adb logcat -d > "$out/logcat.txt"; adb logcat -d -s RustStdoutStderr' EXIT
+# Whatever went wrong should be in the output.
+finish() {
+    result=$?
+    set +e
+    adb logcat -d > "$out/logcat.txt"
+    adb logcat -d -s RustStdoutStderr
+    if [ $result != 0 ]; then
+        adb devices
+        adb logcat -d -b crash | tail -60
+        grep -E "$app|lowmemorykiller|lmkd|died|ANR in" "$out/logcat.txt" | tail -40
+    fi
+    exit $result
+}
+trap finish EXIT
 
 running() { adb shell pidof "$app" > /dev/null; }
 picture() {
