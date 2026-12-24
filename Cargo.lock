@@ -1199,6 +1199,7 @@ version = "0.0.0"
 dependencies = [
  "android-activity",
  "eframe",
+ "jni",
  "mobe-water-sim",
  "rayon",
 ]

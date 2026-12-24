@@ -3,7 +3,9 @@
 
 use android_activity::AndroidApp;
 use android_activity::ndk::configuration::UiModeNight;
-use mobe_water_sim::app::{App, Phone};
+use jni::objects::JObject;
+use jni::{JavaVM, jni_sig, jni_str};
+use mobe_water_sim::app::{App, Device, Phone};
 use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,6 +43,31 @@ extern "system" fn Java_io_github_mobereal_watersim_MainActivity_inset(
     update(|p| p.insets = [left, top, right, bottom].map(|x| x as f32));
 }
 
+struct ThisPhone(AndroidApp);
+
+impl Device for ThisPhone {
+    fn read(&self, follows_tilt: bool) -> Phone {
+        FOLLOWS_TILT.store(follows_tilt, Ordering::Relaxed);
+        let night = self.0.config().ui_mode_night() == UiModeNight::Yes;
+        update(|p| p.night = night);
+        *PHONE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What Back does in most apps. Closing the window instead would leave an empty screen behind:
+    /// eframe then waits for the window to be destroyed, which Android never reports.
+    fn leave(&self) {
+        // SAFETY: both pointers belong to the running activity, and the reference is only borrowed.
+        let left = unsafe { JavaVM::from_raw(self.0.vm_as_ptr().cast()) }.attach_current_thread(|env| {
+            let activity = unsafe { JObject::from_raw(env, self.0.activity_as_ptr().cast()) };
+            env.call_method(&activity, jni_str!("moveTaskToBack"), jni_sig!((bool) -> bool), &[true.into()])?;
+            jni::errors::Result::Ok(())
+        });
+        if let Err(e) = left {
+            eprintln!("could not leave: {e}");
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 fn android_main(android: AndroidApp) {
     // About half of a phone's cores are fast ones. Waiting for the slow ones would hold up every step.
@@ -53,14 +80,12 @@ fn android_main(android: AndroidApp) {
         android_app: Some(android.clone()),
         ..Default::default()
     };
-    let read = move |follows_tilt| {
-        FOLLOWS_TILT.store(follows_tilt, Ordering::Relaxed);
-        let night = android.config().ui_mode_night() == UiModeNight::Yes;
-        update(|p| p.night = night);
-        *PHONE.lock().unwrap_or_else(|e| e.into_inner())
-    };
-    let run =
-        eframe::run_native("MoBe Water Sim", options, Box::new(|cc| Ok(Box::new(App::new(cc, Some(Box::new(read)))?))));
+    let device = ThisPhone(android);
+    let run = eframe::run_native(
+        "MoBe Water Sim",
+        options,
+        Box::new(|cc| Ok(Box::new(App::new(cc, Some(Box::new(device)))?))),
+    );
     if let Err(e) = run {
         eprintln!("{e}"); // shows up in logcat
     }

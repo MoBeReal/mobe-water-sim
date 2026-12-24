@@ -69,9 +69,13 @@ pub struct Phone {
     pub night: bool,
 }
 
-/// Asks the phone, and tells it whether the water follows its tilt (then the screen had better not turn itself).
-/// See the `android` folder, and `examples/phone.rs` for a pretend one.
-pub type ReadPhone = Box<dyn Fn(bool) -> Phone>;
+/// The way to the phone. See the `android` folder, and `examples/phone.rs` for a pretend one.
+pub trait Device {
+    /// Asks the phone, and tells it whether the water follows its tilt (then the screen had better not turn itself).
+    fn read(&self, follows_tilt: bool) -> Phone;
+    /// Puts the app in the background.
+    fn leave(&self);
+}
 
 /// How far the phone is rolled to its left, in radians. None while it lies too flat to tell.
 fn roll_of([right, up]: [f32; 2]) -> Option<f32> {
@@ -227,7 +231,7 @@ pub struct App {
     lamps: LightPanel,
     renderer: Arc<Mutex<Renderer>>,
     /// Set on a phone, where the controls are arranged for fingers.
-    phone: Option<ReadPhone>,
+    phone: Option<Box<dyn Device>>,
     /// On a phone: all the controls are out, not just the first row.
     more: bool,
     /// How far the camera and the vessel are rolled, following the phone.
@@ -238,7 +242,7 @@ pub struct App {
 
 impl App {
     /// Pass `phone` to arrange everything for a phone.
-    pub fn new(cc: &eframe::CreationContext<'_>, phone: Option<ReadPhone>) -> Result<Self, String> {
+    pub fn new(cc: &eframe::CreationContext<'_>, phone: Option<Box<dyn Device>>) -> Result<Self, String> {
         let gl = cc.gl.as_ref().ok_or("MoBe Water Sim needs OpenGL 3.3 or OpenGL ES 3.0, or newer.")?;
         let stored = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY));
         // On a phone, the Lights window would hide the cube, so it waits to be asked for.
@@ -397,12 +401,12 @@ impl App {
             let (scroll, pinch) = ctx.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
             self.distance = (self.distance * (-scroll * 0.002).exp() / pinch).clamp(2.3, 9.0);
         }
-        if self.phone.is_some() && ctx.input(|i| i.key_pressed(Key::BrowserBack)) {
+        if let Some(phone) = self.phone.as_ref().filter(|_| ctx.input(|i| i.key_pressed(Key::BrowserBack))) {
             // Back puts away what is open, and leaves when nothing is.
             if self.settings.show_lights || self.more {
                 (self.settings.show_lights, self.more) = (false, false);
             } else {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                phone.leave();
             }
         }
         if ctx.input(|i| i.key_pressed(Key::F11)) {
@@ -606,7 +610,7 @@ impl eframe::App for App {
         let view = view.on_hover_and_drag_cursor(egui::CursorIcon::Grab);
         let dt = dt.clamp(0.001, 0.05);
         self.motion.advance(dt, view.is_pointer_button_down_on());
-        if let Some(phone) = self.phone.as_ref().map(|read| read(self.settings.tilt)) {
+        if let Some(phone) = self.phone.as_ref().map(|p| p.read(self.settings.tilt)) {
             self.follow_phone(phone, dt);
         }
         if let Some(gl) = frame.gl() {
@@ -704,7 +708,7 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-        let Some(phone) = self.phone.as_ref().map(|read| read(self.settings.tilt)) else { return };
+        let Some(phone) = self.phone.as_ref().map(|p| p.read(self.settings.tilt)) else { return };
         let [left, top, right, bottom] = phone.insets.map(|x| x / ctx.pixels_per_point());
         input.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left, right, top, bottom }));
         ctx.options_mut(|o| o.fallback_theme = if phone.night { egui::Theme::Dark } else { egui::Theme::Light });

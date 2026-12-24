@@ -12,5 +12,6 @@ crate-type = ["cdylib"]
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
 eframe = { version = "0.38", default-features = false, features = ["android-native-activity"] }
+jni = "0.22"
 mobe-water-sim = { path = "../.." }
 rayon = "1.12"

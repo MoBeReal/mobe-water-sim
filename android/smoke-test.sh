@@ -34,9 +34,18 @@ adb shell am start -W -n "$app/.MainActivity"
 sleep 10
 picture returned
 
-# Back closes the app, and it has to start again afterwards.
+# Back leaves the app.
 adb shell input keyevent BACK
-sleep 5
+sleep 8
+front=$(adb shell dumpsys activity activities | grep "ResumedActivity" || true)
+echo "In front: $front"
+if [[ -z $front || $front == *"$app"* ]]; then
+    echo "Back didn't leave the app"
+    exit 1
+fi
+
+# A fresh start remembers the settings.
+adb shell am force-stop "$app"
 adb shell am start -W -n "$app/.MainActivity"
 sleep 25
 picture restarted
