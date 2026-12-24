@@ -52,13 +52,6 @@ jobs:
           path: MoBeWaterSim-*-windows-x64.exe
           retention-days: 30
 
-      - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: MoBeWaterSim-${{ github.ref_name }}-windows-x64.exe
-          generate_release_notes: true
-
   android:
     runs-on: ubuntu-latest
     env:
@@ -81,28 +74,34 @@ jobs:
       - name: Get the Android tools
         run: |
           set +o pipefail
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" "platforms;android-36" emulator platform-tools "$IMAGE" > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" "platforms;android-36" "build-tools;36.0.0" emulator platform-tools "$IMAGE" > /dev/null
 
-      # Without your own key (see README.md), the .apk is signed with a throwaway one.
+      # Without your own key (see README.md), the .apk is signed with a throwaway one. Releases need the real one.
       - name: Fetch the signing key
         env:
           KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        if: env.KEY != ''
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          echo "$KEY" | base64 -d > "$RUNNER_TEMP/key.jks"
+          if [ -z "$KEY" ]; then
+            echo "The secret ANDROID_KEYSTORE_BASE64 is not set"
+            [ "$GITHUB_REF_TYPE" != tag ]
+            exit
+          fi
+          echo "$KEY" | base64 -di > "$RUNNER_TEMP/key.jks"
+          keytool -list -keystore "$RUNNER_TEMP/key.jks" -alias water -storepass:env PASSWORD
           echo "ANDROID_KEYSTORE=$RUNNER_TEMP/key.jks" >> "$GITHUB_ENV"
 
       - name: Build
         working-directory: android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: ./gradlew --no-daemon assembleRelease
 
       - name: Name the .apk
         run: |
           name=${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
           cp android/app/build/outputs/apk/release/app-release.apk "MoBeWaterSim-$name-android.apk"
+          "$ANDROID_HOME"/build-tools/36.0.0/apksigner verify --print-certs "MoBeWaterSim-$name-android.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -130,15 +129,20 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-  # The Windows job makes the release; this one adds the .apk to it.
-  release-android:
+  # Only once both have been built and tested.
+  release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [windows, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: MoBeWaterSim-android
+          pattern: MoBeWaterSim-*
+          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: MoBeWaterSim-${{ github.ref_name }}-android.apk
+          files: |
+            MoBeWaterSim-${{ github.ref_name }}-windows-x64.exe
+            MoBeWaterSim-${{ github.ref_name }}-android.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: true

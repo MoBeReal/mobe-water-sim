@@ -3,7 +3,7 @@ members = ["android/native"]
 
 [package]
 name = "mobe-water-sim"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Water in glass vessels that you can turn and pour: a real-time 3D fluid simulation."
