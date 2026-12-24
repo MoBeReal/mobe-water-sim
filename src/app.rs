@@ -1,20 +1,23 @@
 //! The window: turning the cube, the controls, and passing work between solver and renderer.
 
 use crate::lamps::LightPanel;
+use crate::lights::Light;
+use crate::math::*;
+use crate::render::{Camera, LOOKS_DOWN, Renderer, Scene, held};
+use crate::shape::Shape;
+use crate::solver::{Forces, Pose};
+use crate::worker::{Frame, Order, spawn};
 use eframe::egui::{self, Align2, Color32, Key, PointerButton, RichText, Sense, Slider, ThemePreference, Vec2};
 use eframe::{egui_glow, glow};
-use mobe_water_sim::lights::Light;
-use mobe_water_sim::math::*;
-use mobe_water_sim::render::{Camera, Renderer, Scene};
-use mobe_water_sim::shape::Shape;
-use mobe_water_sim::solver::{Forces, Pose};
-use mobe_water_sim::worker::{Frame, Order, spawn};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const DETAILS: [(&str, Option<usize>); 5] =
     [("Automatic", None), ("Fast", Some(28)), ("Balanced", Some(40)), ("Fine", Some(52)), ("Finest", Some(64))];
+
+/// Width of a slider and its name on a phone: two fit next to each other.
+const PHONE_CELL: f32 = 156.0;
 
 /// What is remembered between runs.
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
@@ -32,6 +35,8 @@ struct Settings {
     /// Light from everywhere, 1 is normal.
     ambient: f32,
     show_lights: bool,
+    /// On a phone: the water stays level when the phone is tilted.
+    tilt: bool,
 }
 
 impl Default for Settings {
@@ -47,7 +52,42 @@ impl Default for Settings {
             lights: vec![Light::default()],
             ambient: 1.0,
             show_lights: true,
+            tilt: true,
         }
+    }
+}
+
+/// What a phone knows about itself. The app reads it before every frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Phone {
+    /// Which way is up, along the screen: rightwards and upwards. Shorter than 1 when the phone leans back.
+    /// None without a sensor.
+    pub up: Option<[f32; 2]>,
+    /// Pixels at the left, top, right and bottom that are cut out of the screen or belong to the system.
+    pub insets: [f32; 4],
+    /// The phone is set to dark colours.
+    pub night: bool,
+}
+
+/// Asks the phone, and tells it whether the water follows its tilt (then the screen had better not turn itself).
+/// See the `android` folder, and `examples/phone.rs` for a pretend one.
+pub type ReadPhone = Box<dyn Fn(bool) -> Phone>;
+
+/// How far the phone is rolled to its left, in radians. None while it lies too flat to tell.
+fn roll_of([right, up]: [f32; 2]) -> Option<f32> {
+    (right.hypot(up) > 0.25).then(|| right.atan2(up))
+}
+
+/// A control with its name above it. On a phone all are equally wide, so that they stand in columns.
+fn cell(ui: &mut egui::Ui, phone: bool, contents: impl FnOnce(&mut egui::Ui)) {
+    if phone {
+        let down = egui::Layout::top_down(egui::Align::Min);
+        ui.allocate_ui_with_layout(Vec2::new(PHONE_CELL, 60.0), down, |ui| {
+            ui.set_min_width(PHONE_CELL);
+            contents(ui);
+        });
+    } else {
+        ui.vertical(contents);
     }
 }
 
@@ -139,17 +179,24 @@ impl Motion {
 struct Sharpness {
     now: f32,
     best: f32,
+    least: f32,
     frame_ms: f32,
     since: f32,
 }
 
 impl Sharpness {
+    /// Phones have more pixels than power, so they start lower and may go lower.
+    fn new(phone: bool) -> Self {
+        let (now, best, least) = if phone { (0.5, 1.0, 0.25) } else { (1.0, 1.5, 0.4) };
+        Self { now, best, least, frame_ms: 16.0, since: 0.0 }
+    }
+
     fn update(&mut self, dt: f32) {
         self.frame_ms += 0.06 * (dt * 1000.0 - self.frame_ms);
         self.since += dt;
-        if self.since > 1.2 && self.frame_ms > 24.0 && self.now > 0.4 {
-            self.best = (self.now - 0.1).max(0.4);
-            self.now = (self.now * if self.frame_ms > 40.0 { 0.7 } else { 0.85 }).max(0.4);
+        if self.since > 1.2 && self.frame_ms > 24.0 && self.now > self.least {
+            self.best = (self.now - 0.1).max(self.least);
+            self.now = (self.now * if self.frame_ms > 40.0 { 0.7 } else { 0.85 }).max(self.least);
             (self.since, self.frame_ms) = (0.0, 17.0);
         } else if self.since > 3.0 && self.frame_ms < 18.0 && self.now < self.best - 0.05 {
             self.now = (self.now + 0.15).min(self.best);
@@ -179,12 +226,24 @@ pub struct App {
     covered: f32,
     lamps: LightPanel,
     renderer: Arc<Mutex<Renderer>>,
+    /// Set on a phone, where the controls are arranged for fingers.
+    phone: Option<ReadPhone>,
+    /// On a phone: all the controls are out, not just the first row.
+    more: bool,
+    /// How far the camera and the vessel are rolled, following the phone.
+    roll: f32,
+    /// Two fingers have been on the picture since it was last touched.
+    pinched: bool,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, String> {
-        let gl = cc.gl.as_ref().ok_or("MoBe Water Sim needs OpenGL 3.3 or newer.")?;
-        let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
+    /// Pass `phone` to arrange everything for a phone.
+    pub fn new(cc: &eframe::CreationContext<'_>, phone: Option<ReadPhone>) -> Result<Self, String> {
+        let gl = cc.gl.as_ref().ok_or("MoBe Water Sim needs OpenGL 3.3 or OpenGL ES 3.0, or newer.")?;
+        let stored = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY));
+        // On a phone, the Lights window would hide the cube, so it waits to be asked for.
+        let settings: Settings =
+            stored.unwrap_or_else(|| Settings { show_lights: phone.is_none(), ..Default::default() });
         let renderer = Renderer::new(gl, settings.shape)?;
         let settings_shape = settings.shape;
         let motion = Motion::new(settings.shape);
@@ -196,6 +255,12 @@ impl App {
                 font.size *= 1.12;
             }
             style.visuals.slider_trailing_fill = true;
+            if phone.is_some() {
+                style.spacing.interact_size.y = 34.0;
+                (style.spacing.icon_width, style.spacing.icon_width_inner) = (24.0, 14.0);
+                style.spacing.slider_width = 150.0;
+                style.spacing.item_spacing = Vec2::splat(8.0);
+            }
             let dark = style.visuals.dark_mode;
             let pick = |night: [u8; 3], day: [u8; 3]| {
                 let [r, g, b] = if dark { night } else { day };
@@ -217,7 +282,7 @@ impl App {
         let app = Self {
             settings,
             motion,
-            sharpness: Sharpness { now: 1.0, best: 1.5, frame_ms: 16.0, since: 0.0 },
+            sharpness: Sharpness::new(phone.is_some()),
             distance: 3.15,
             orders,
             frames,
@@ -230,8 +295,12 @@ impl App {
             shown_open: false,
             back_off: 0.0,
             covered: 0.0,
-            lamps: LightPanel::default(),
+            lamps: LightPanel::new(phone.is_some()),
             renderer: Arc::new(Mutex::new(renderer)),
+            phone,
+            more: false,
+            roll: 0.0,
+            pinched: false,
         };
         app.restart();
         Ok(app)
@@ -241,7 +310,28 @@ impl App {
         let shape = self.settings.shape;
         let res = DETAILS.get(self.settings.detail).and_then(|d| d.1).map(|res| shape.grid(res));
         let _ =
-            self.orders.send(Order::Restart { shape, res, level: self.settings.level / 100.0, turn: self.motion.turn });
+            self.orders.send(Order::Restart { shape, res, level: self.settings.level / 100.0, turn: self.pose().turn });
+    }
+
+    /// Where the vessel is in the room: `motion` is seen from the camera, which rolls with the phone.
+    fn pose(&self) -> Pose {
+        let held = held(self.roll);
+        Pose {
+            turn: held.mul(self.motion.turn).unit(),
+            velocity: held.rotate(self.motion.velocity),
+            offset: held.rotate(self.motion.offset),
+        }
+    }
+
+    /// Rolls the camera and the vessel along with the phone, so that down stays down.
+    fn follow_phone(&mut self, phone: Phone, dt: f32) {
+        use std::f32::consts::{PI, TAU};
+        let to = match phone.up {
+            Some(up) if self.settings.tilt => roll_of(up).unwrap_or(self.roll),
+            _ => 0.0,
+        };
+        let short_way = (to - self.roll + PI).rem_euclid(TAU) - PI;
+        self.roll += (short_way * (1.0 - (-14.0 * dt).exp())).clamp(-9.0 * dt, 9.0 * dt);
     }
 
     /// Collects a finished step and asks for the next one.
@@ -261,7 +351,7 @@ impl App {
         if !self.waiting && self.owed > 1.0 / 80.0 {
             let order = Order::Tick {
                 dt: self.owed,
-                pose: Pose { turn: self.motion.turn, velocity: self.motion.velocity, offset: self.motion.offset },
+                pose: self.pose(),
                 forces: Forces {
                     gravity: self.settings.gravity * 10.0,
                     thickness: self.settings.thickness / 100.0,
@@ -284,22 +374,36 @@ impl App {
         let as_turn = |v: Vec2| {
             if rolling { [0.0, 0.0, -v.x * per_point] } else { [v.y * per_point, v.x * per_point, 0.0] }
         };
-        if view.is_pointer_button_down_on() {
+        let down = view.is_pointer_button_down_on();
+        if down {
             self.motion.spin = [0.0; 3];
         }
-        if view.dragged() {
+        // Two fingers roll and zoom. The finger that stays down last neither turns nor spins.
+        let fingers = ctx.multi_touch().filter(|_| down);
+        self.pinched = fingers.is_some() || self.pinched && (down || view.drag_stopped());
+        if let Some(fingers) = fingers {
+            self.motion.nudge(scale([0.0, LOOKS_DOWN.sin(), LOOKS_DOWN.cos()], -fingers.rotation_delta));
+        } else if view.dragged() && !self.pinched {
             self.motion.nudge(as_turn(view.drag_delta()));
         }
-        if view.drag_stopped() {
+        if view.drag_stopped() && !self.pinched {
             let flick = as_turn(ctx.input(|i| i.pointer.velocity()));
             let speed = length(flick);
             if speed > 0.6 {
                 self.motion.spin = scale(flick, (7.0 / speed).min(1.0));
             }
         }
-        if view.hovered() {
+        if view.hovered() || fingers.is_some() {
             let (scroll, pinch) = ctx.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
             self.distance = (self.distance * (-scroll * 0.002).exp() / pinch).clamp(2.3, 9.0);
+        }
+        if self.phone.is_some() && ctx.input(|i| i.key_pressed(Key::BrowserBack)) {
+            // Back puts away what is open, and leaves when nothing is.
+            if self.settings.show_lights || self.more {
+                (self.settings.show_lights, self.more) = (false, false);
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
         if ctx.input(|i| i.key_pressed(Key::F11)) {
             let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -334,9 +438,80 @@ impl App {
         }
     }
 
+    fn shape_picker(&mut self, ui: &mut egui::Ui) {
+        let s = &mut self.settings;
+        egui::ComboBox::from_id_salt("shape").width(112.0).height(480.0).selected_text(s.shape.name()).show_ui(
+            ui,
+            |ui| {
+                for shape in Shape::ALL {
+                    ui.selectable_value(&mut s.shape, shape, shape.name());
+                }
+            },
+        );
+    }
+
+    fn shake_button(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Shake").clicked() {
+            self.motion.shake();
+        }
+    }
+
+    fn turn_over_button(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Turn over").on_hover_text("Or press F").clicked() {
+            self.motion.turn_over();
+        }
+    }
+
+    fn open_button(&mut self, ui: &mut egui::Ui) {
+        let can_open = self.settings.shape.mouth().is_some();
+        let open = egui::Button::new("Open top").selected(self.settings.open && can_open);
+        let open = ui.add_enabled(can_open, open).on_disabled_hover_text("A donut has no end to open");
+        if open.on_hover_text("Lets the water pour out, and starts a source at the other end. Or press O.").clicked() {
+            self.settings.open ^= true;
+        }
+    }
+
     fn controls(&mut self, ui: &mut egui::Ui) {
         let before = (self.settings.shape, self.settings.detail);
+        let phone = self.phone.is_some();
+        if phone {
+            ui.horizontal_wrapped(|ui| {
+                self.shape_picker(ui);
+                self.shake_button(ui);
+                self.turn_over_button(ui);
+                self.open_button(ui);
+                // There is room for one of these at a time.
+                let s = &mut self.settings;
+                if ui.add(egui::Button::new("Lights").selected(s.show_lights)).clicked() {
+                    (s.show_lights, self.more) = (!s.show_lights, false);
+                }
+                if ui.add(egui::Button::new("More").selected(self.more)).clicked() {
+                    (self.more, s.show_lights) = (!self.more, false);
+                }
+            });
+        }
+        if !phone || self.more {
+            self.sliders(ui, phone);
+        }
+        if (self.settings.shape, self.settings.detail) != before {
+            if self.settings.shape != before.0 {
+                self.motion = Motion::new(self.settings.shape);
+            }
+            self.restart();
+        }
+        if !phone || self.more {
+            self.buttons(ui, phone);
+        }
+    }
+
+    fn sliders(&mut self, ui: &mut egui::Ui, phone: bool) {
         ui.horizontal_wrapped(|ui| {
+            if !phone {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Shape").strong());
+                    self.shape_picker(ui);
+                });
+            }
             let s = &mut self.settings;
             let liquid = match s.thickness {
                 t if t < 8.0 => "Water",
@@ -344,30 +519,28 @@ impl App {
                 t if t < 70.0 => "Syrup",
                 _ => "Honey",
             };
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Shape").strong());
-                egui::ComboBox::from_id_salt("shape").width(112.0).height(480.0).selected_text(s.shape.name()).show_ui(
-                    ui,
-                    |ui| {
-                        for shape in Shape::ALL {
-                            ui.selectable_value(&mut s.shape, shape, shape.name());
-                        }
-                    },
-                );
-            });
-            let mut slider = |label: &str, slider: Slider<'_>| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(label).strong());
-                    ui.add(slider);
+            // On a phone the value goes next to the name, where a tap doesn't open the keyboard.
+            let mut slider = |label: &str, value: String, slider: Slider<'_>| {
+                cell(ui, phone, |ui| {
+                    if phone {
+                        ui.label(RichText::new(format!("{label}: {value}")).strong());
+                        ui.add(slider.show_value(false).text(""));
+                    } else {
+                        ui.label(RichText::new(label).strong());
+                        ui.add(slider);
+                    }
                 });
             };
-            slider("Water", Slider::new(&mut s.level, 10.0..=85.0).suffix("%").fixed_decimals(0));
-            slider("Gravity", Slider::new(&mut s.gravity, 0.0..=2.0).suffix(" g").fixed_decimals(2));
-            slider("Thickness", Slider::new(&mut s.thickness, 0.0..=100.0).show_value(false).text(liquid));
+            let (level, gravity, source) =
+                (format!("{:.0}%", s.level), format!("{:.2} g", s.gravity), format!("{:.0}%", s.source));
+            slider("Water", level, Slider::new(&mut s.level, 10.0..=85.0).suffix("%").fixed_decimals(0));
+            slider("Gravity", gravity, Slider::new(&mut s.gravity, 0.0..=2.0).suffix(" g").fixed_decimals(2));
+            let thickness = Slider::new(&mut s.thickness, 0.0..=100.0).show_value(false).text(liquid);
+            slider("Thickness", liquid.into(), thickness);
             if s.open && s.shape.mouth().is_some() {
-                slider("Source", Slider::new(&mut s.source, 0.0..=100.0).suffix("%").fixed_decimals(0));
+                slider("Source", source, Slider::new(&mut s.source, 0.0..=100.0).suffix("%").fixed_decimals(0));
             }
-            ui.vertical(|ui| {
+            cell(ui, phone, |ui| {
                 ui.label(RichText::new("Detail").strong());
                 s.detail = s.detail.min(DETAILS.len() - 1);
                 egui::ComboBox::from_id_salt("detail").selected_text(DETAILS[s.detail].0).show_ui(ui, |ui| {
@@ -377,15 +550,12 @@ impl App {
                 });
             });
         });
-        if (self.settings.shape, self.settings.detail) != before {
-            if self.settings.shape != before.0 {
-                self.motion = Motion::new(self.settings.shape);
-            }
-            self.restart();
-        }
+    }
+
+    fn buttons(&mut self, ui: &mut egui::Ui, phone: bool) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Shake").clicked() {
-                self.motion.shake();
+            if !phone {
+                self.shake_button(ui);
             }
             if ui.button("Drop the water").clicked() {
                 let _ = self.orders.send(Order::Drop);
@@ -397,25 +567,19 @@ impl App {
             if ui.button("Turn upright").clicked() {
                 self.motion.stand_up(self.settings.shape);
             }
-            if ui.button("Turn over").on_hover_text("Or press F").clicked() {
-                self.motion.turn_over();
+            if phone {
+                ui.toggle_value(&mut self.settings.tilt, "Follow tilt");
+            } else {
+                self.turn_over_button(ui);
+                self.open_button(ui);
+                ui.toggle_value(&mut self.settings.show_lights, "Lights");
+                ui.separator();
             }
-            let can_open = self.settings.shape.mouth().is_some();
-            let open = egui::Button::new("Open top").selected(self.settings.open && can_open);
-            let open = ui.add_enabled(can_open, open).on_disabled_hover_text("A donut has no end to open");
-            if open
-                .on_hover_text("Lets the water pour out, and starts a source at the other end. Or press O.")
-                .clicked()
-            {
-                self.settings.open ^= true;
-            }
-            ui.toggle_value(&mut self.settings.show_lights, "Lights");
-            ui.separator();
             let mut theme = ui.ctx().options(|o| o.theme_preference);
             for (name, choice) in [
                 ("Bright room", ThemePreference::Light),
                 ("Dark room", ThemePreference::Dark),
-                ("Match Windows", ThemePreference::System),
+                (if phone { "Match phone" } else { "Match Windows" }, ThemePreference::System),
             ] {
                 ui.selectable_value(&mut theme, choice, name);
             }
@@ -433,6 +597,7 @@ impl eframe::App for App {
         }
 
         let area = ui.max_rect();
+        let safe = ui.ctx().content_rect(); // without what is cut out of a phone's screen
         let view = ui.interact(area, ui.scope_id().with("cube"), Sense::click_and_drag());
         if view.drag_started() || view.clicked() {
             ui.ctx().memory_mut(|m| m.stop_text_input()); // give the keys back to the cube
@@ -441,6 +606,9 @@ impl eframe::App for App {
         let view = view.on_hover_and_drag_cursor(egui::CursorIcon::Grab);
         let dt = dt.clamp(0.001, 0.05);
         self.motion.advance(dt, view.is_pointer_button_down_on());
+        if let Some(phone) = self.phone.as_ref().map(|read| read(self.settings.tilt)) {
+            self.follow_phone(phone, dt);
+        }
         if let Some(gl) = frame.gl() {
             self.exchange(gl, dt);
         }
@@ -453,11 +621,13 @@ impl eframe::App for App {
         // With the top off, step back to show where the water lands.
         self.back_off += (f32::from(u8::from(self.shown_open)) - self.back_off) * (1.0 - (-3.0 * dt).exp());
         let distance = self.distance * self.shown.closeness() * (1.0 + 0.32 * self.back_off);
+        let pose = self.pose();
         let scene = Scene {
             shape: self.shown,
             open: self.shown_open,
-            turn: self.motion.turn,
-            offset: self.motion.offset,
+            turn: pose.turn,
+            offset: pose.offset,
+            roll: self.roll,
             night,
             distance,
             covered: scene_covered,
@@ -479,7 +649,7 @@ impl eframe::App for App {
         });
 
         if self.settings.show_lights {
-            let camera = Camera::new(area.width(), area.height(), scene_covered, aside, distance);
+            let camera = Camera::new(area.width(), area.height(), scene_covered, aside, distance, self.roll);
             let covered = Vec2::new(aside * area.width(), self.covered);
             self.lamps.handles(ui, area, covered, &camera, &mut self.settings.lights);
         }
@@ -492,11 +662,15 @@ impl eframe::App for App {
         let note = |at: Align2, text: String| {
             let inset = Vec2::new(if at == Align2::LEFT_TOP { 16.0 } else { -16.0 }, 14.0);
             let font = egui::TextStyle::Body.resolve(ui.style());
-            ui.painter().text(at.pos_in_rect(&area) + inset, at, text, font, ink);
+            ui.painter().text(at.pos_in_rect(&safe) + inset, at, text, font, ink);
         };
         note(
             Align2::LEFT_TOP,
-            "Drag to turn, right-drag to roll, flick to spin, scroll to zoom, Space to shake".into(),
+            if self.phone.is_some() {
+                "Drag to turn, flick to spin, two fingers to zoom and roll".into()
+            } else {
+                "Drag to turn, right-drag to roll, flick to spin, scroll to zoom, Space to shake".into()
+            },
         );
         if area.width() > 860.0 {
             note(
@@ -518,15 +692,22 @@ impl eframe::App for App {
             .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -14.0))
             .constrain(true)
             .show(ui.ctx(), |ui| {
-                ui.set_max_width((area.width() - 60.0).min(1100.0));
+                ui.set_max_width((safe.width() - if self.phone.is_some() { 44.0 } else { 60.0 }).min(1100.0));
                 egui::Frame::window(ui.style()).inner_margin(14).corner_radius(14).show(ui, |ui| self.controls(ui));
             });
         if self.settings.show_lights {
             let Settings { lights, ambient, show_lights, .. } = &mut self.settings;
             self.lamps.window(ui.ctx(), self.covered, show_lights, lights, ambient);
         }
-        self.covered = panel.response.rect.height() + 14.0;
+        self.covered = panel.response.rect.height() + 14.0 + (area.bottom() - safe.bottom());
         ui.ctx().request_repaint();
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        let Some(phone) = self.phone.as_ref().map(|read| read(self.settings.tilt)) else { return };
+        let [left, top, right, bottom] = phone.insets.map(|x| x / ctx.pixels_per_point());
+        input.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left, right, top, bottom }));
+        ctx.options_mut(|o| o.fallback_theme = if phone.night { egui::Theme::Dark } else { egui::Theme::Light });
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -537,5 +718,27 @@ impl eframe::App for App {
         if let (Some(gl), Ok(r)) = (gl, self.renderer.lock()) {
             r.destroy(gl);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rolled_phone_keeps_up_pointing_up() {
+        for roll in [0.0f32, 0.5, -1.2, 3.0] {
+            // Tipped to its left by `roll`, the phone finds up to the right of its own top edge.
+            let up = [roll.sin(), roll.cos()];
+            let found = roll_of(up).unwrap();
+            assert!((found - roll).abs() < 1e-4);
+            // In the picture, the way up from the middle of the room has to run the same way.
+            let camera = Camera::new(400.0, 400.0, 0.0, 0.0, 3.0, found);
+            let ([x0, y0], _) = camera.project([0.0; 3]);
+            let ([x, y], _) = camera.project([0.0, 0.1, 0.0]);
+            let long = (x - x0).hypot(y - y0);
+            assert!(((x - x0) / long - up[0]).abs() < 1e-3 && ((y - y0) / long - up[1]).abs() < 1e-3);
+        }
+        assert_eq!(roll_of([0.05, 0.1]), None);
     }
 }

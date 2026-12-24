@@ -1,0 +1,16 @@
+[package]
+name = "mobe-water-sim-android"
+version = "0.0.0" # the app's version is the one in the main Cargo.toml
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "water"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+eframe = { version = "0.38", default-features = false, features = ["android-native-activity"] }
+mobe-water-sim = { path = "../.." }
+rayon = "1.12"

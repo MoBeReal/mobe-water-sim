@@ -1194,6 +1194,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mobe-water-sim-android"
+version = "0.0.0"
+dependencies = [
+ "android-activity",
+ "eframe",
+ "mobe-water-sim",
+ "rayon",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

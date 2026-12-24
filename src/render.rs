@@ -8,10 +8,19 @@ use crate::spill::{self, Picture};
 use eframe::glow::{self, HasContext, PixelUnpackData};
 
 const OPTICS: &str = include_str!("../shaders/optics.glsl");
-/// Side of the textures that hold the light on the floor.
-const LIGHT_SIZE: i32 = 768;
+/// Side of the textures that hold the light on the floor. Phones get by with less.
+const LIGHT_SIZE: i32 = if cfg!(target_os = "android") { 512 } else { 768 };
 /// Beams along each side of the light pass, with up to two lamps and with more.
-const BEAMS: [u32; 2] = [360, 230];
+const BEAMS: [u32; 2] = if cfg!(target_os = "android") { [240, 150] } else { [360, 230] };
+/// How shaders start on a computer, and on a phone, where OpenGL ES wants every precision spelled out.
+const DESKTOP: &str = "#version 330 core\n";
+const EMBEDDED: &str = "#version 300 es
+precision highp float; precision highp int;
+precision highp sampler2D; precision highp sampler3D; precision highp sampler2DArray;
+";
+
+/// How steeply the camera looks down, in radians.
+pub const LOOKS_DOWN: f32 = 0.36;
 
 /// Everything one frame needs to know.
 #[derive(Clone)]
@@ -20,6 +29,8 @@ pub struct Scene {
     pub open: bool,
     pub turn: Quat,
     pub offset: Vec3,
+    /// How far the camera is rolled to its left, in radians.
+    pub roll: f32,
     pub night: bool,
     /// Camera distance for a roomy window.
     pub distance: f32,
@@ -34,11 +45,12 @@ pub struct Scene {
     pub ambient: f32,
 }
 
-/// Looks at the cube from the front and a little above. Sizes are in whatever unit the window's
+/// Looks at the cube from the front and a little above, level unless rolled. Sizes are in whatever unit the window's
 /// size was given in, with y upwards.
 #[derive(Clone, Copy)]
 pub struct Camera {
     pub eye: Vec3,
+    side: Vec3,
     up: Vec3,
     back: Vec3,
     middle: [f32; 2],
@@ -46,14 +58,16 @@ pub struct Camera {
 }
 
 impl Camera {
-    pub fn new(w: f32, h: f32, covered: f32, aside: f32, distance: f32) -> Self {
+    pub fn new(w: f32, h: f32, covered: f32, aside: f32, distance: f32, roll: f32) -> Self {
         let w = w * (1.0 - aside);
         let free = h * (1.0 - covered);
-        let (s, c) = 0.36f32.sin_cos();
+        let (s, c) = LOOKS_DOWN.sin_cos();
         let back = [0.0, s, c];
+        let held = held(roll);
         Self {
             eye: scale(back, distance * (0.95 * free / w).max(1.0)),
-            up: [0.0, c, -s],
+            side: held.rotate([1.0, 0.0, 0.0]),
+            up: held.rotate([0.0, c, -s]),
             back,
             middle: [w / 2.0, h * covered + free * 0.49],
             zoom: 0.62 / free,
@@ -64,14 +78,19 @@ impl Camera {
     pub fn project(&self, p: Vec3) -> ([f32; 2], f32) {
         let v: Vec3 = std::array::from_fn(|k| p[k] - self.eye[k]);
         let unit = (-dot(v, self.back)).max(0.2) * self.zoom;
-        ([self.middle[0] + v[0] / unit, self.middle[1] + dot(v, self.up) / unit], unit)
+        ([self.middle[0] + dot(v, self.side) / unit, self.middle[1] + dot(v, self.up) / unit], unit)
     }
 
     /// Moves a point right and up, as seen on screen, and towards the viewer.
     pub fn shift(&self, p: Vec3, right: f32, up: f32, nearer: f32) -> Vec3 {
-        let side = [right, 0.0, 0.0];
-        std::array::from_fn(|k| p[k] + side[k] + self.up[k] * up + self.back[k] * nearer)
+        std::array::from_fn(|k| p[k] + self.side[k] * right + self.up[k] * up + self.back[k] * nearer)
     }
+}
+
+/// The turn of a camera that is rolled by `roll`, and of everything held still in front of it.
+pub fn held(roll: f32) -> Quat {
+    let (s, c) = LOOKS_DOWN.sin_cos();
+    Quat::turn(scale([0.0, s, c], roll))
 }
 
 struct Program {
@@ -81,10 +100,12 @@ struct Program {
 impl Program {
     unsafe fn new(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<Self, String> {
         unsafe {
+            let start = if gl.version().is_embedded { EMBEDDED } else { DESKTOP };
+
             let id = gl.create_program()?;
             for (kind, source) in [(glow::VERTEX_SHADER, vertex), (glow::FRAGMENT_SHADER, fragment)] {
                 let shader = gl.create_shader(kind)?;
-                gl.shader_source(shader, &format!("#version 330 core\n{source}"));
+                gl.shader_source(shader, &format!("{start}{source}"));
                 gl.compile_shader(shader);
                 if !gl.get_shader_compile_status(shader) {
                     return Err(gl.get_shader_info_log(shader));
@@ -393,8 +414,8 @@ impl Renderer {
             }
 
             // The view.
-            let Camera { eye, up, back, middle, zoom } =
-                Camera::new(size.0 as f32, size.1 as f32, scene.covered, scene.aside, scene.distance);
+            let Camera { eye, side, up, back, middle, zoom } =
+                Camera::new(size.0 as f32, size.1 as f32, scene.covered, scene.aside, scene.distance, scene.roll);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.view_target.frame));
             gl.viewport(0, 0, size.0, size.1);
             self.use_program(gl, view_program, scene);
@@ -410,7 +431,7 @@ impl Renderer {
             }
             gl.uniform_1_f32(at("ambient").as_ref(), scene.ambient);
             gl.uniform_3_f32_slice(at("eye").as_ref(), &eye);
-            let axes = [[1.0, 0.0, 0.0], up, back];
+            let axes = [side, up, back];
             gl.uniform_matrix_3_f32_slice(at("cam").as_ref(), false, axes.as_flattened());
             gl.uniform_2_f32_slice(at("mid").as_ref(), &middle);
             gl.uniform_1_f32(at("zoom").as_ref(), zoom);

@@ -1,3 +1,6 @@
+[workspace]
+members = ["android/native"]
+
 [package]
 name = "mobe-water-sim"
 version = "0.5.2"

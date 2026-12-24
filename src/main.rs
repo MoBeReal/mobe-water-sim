@@ -1,9 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // no console window
 
-mod app;
-mod lamps;
-
 use eframe::egui;
+use mobe_water_sim::app::App;
 
 const NAME: &str = "MoBe Water Sim";
 /// What the app was called up to version 0.5.
@@ -23,7 +21,7 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
     keep_settings();
-    eframe::run_native(NAME, options, Box::new(|cc| Ok(Box::new(app::App::new(cc)?))))
+    eframe::run_native(NAME, options, Box::new(|cc| Ok(Box::new(App::new(cc, None)?))))
 }
 
 /// Settings are stored under the app's name, so the first run copies the ones from before the renaming.

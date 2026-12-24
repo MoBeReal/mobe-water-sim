@@ -1,4 +1,6 @@
 //! A glass cube of water you can turn.
+pub mod app;
+pub mod lamps;
 pub mod lights;
 pub mod math;
 pub mod render;
