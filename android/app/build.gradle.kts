@@ -36,8 +36,10 @@ android {
             keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
         }
     }
-    buildTypes.release {
-        signingConfig = signingConfigs.getByName(if (keystore != null) "own" else "debug")
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName(if (keystore != null) "own" else "debug")
+        }
     }
 }
 
