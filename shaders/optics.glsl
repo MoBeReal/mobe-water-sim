@@ -113,14 +113,14 @@ void trace(inout vec3 o,inout vec3 d,out vec3 through,out vec3 adds){
       through*=1.-f;d=r;wet=!wet;p+=d*.003;
     }else{
       if(mouthAt(p)){away=true;break;}
-      vec3 m=-outward(p);
-      if(wet){vec3 r=refract(d,m,IOR);if(r==vec3(0)){d=reflect(d,m);p+=m*1.2e-3;continue;}through*=1.-fres(-dot(m,r),.04);d=r;}
+      vec3 m=-outward(p);bool mirrored=false; // a flag, since Android's emulator gets lost after a `continue` here
+      if(wet){vec3 r=refract(d,m,IOR);if(r==vec3(0)){d=reflect(d,m);p+=m*1.2e-3;mirrored=true;}else{through*=1.-fres(-dot(m,r),.04);d=r;}}
       else{float f=fres(-dot(m,d),.05);
 #ifdef LOOK
         adds+=through*f*room(p,reflect(d,m),2.);
 #endif
         through*=1.-f;}
-      away=true;break;
+      if(!mirrored){away=true;break;}
     }
   }
   whole=leave(p,d,THICK);if(!mouthAt(p))through*=exp(-GLASS*min(whole,.2));o=p+d*(whole+2e-3);
