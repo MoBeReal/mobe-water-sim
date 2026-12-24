@@ -14,6 +14,7 @@ license = "MIT"
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
 # Only to add the small symbols that the colour picker uses.
 egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
+half = "2"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 

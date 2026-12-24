@@ -1188,6 +1188,7 @@ version = "0.5.2"
 dependencies = [
  "eframe",
  "egui",
+ "half",
  "rayon",
  "serde",
  "winresource",

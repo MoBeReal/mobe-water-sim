@@ -6,6 +6,7 @@ use crate::math::*;
 use crate::shape::Shape;
 use crate::spill::{self, Picture};
 use eframe::glow::{self, HasContext, PixelUnpackData};
+use half::f16;
 
 const OPTICS: &str = include_str!("../shaders/optics.glsl");
 /// Side of the textures that hold the light on the floor. Phones get by with less.
@@ -330,19 +331,21 @@ impl Renderer {
     /// Hands over a new water field of `side`³ values.
     pub fn set_water(&mut self, gl: &glow::Context, side: usize, field: &[f32]) {
         assert_eq!(field.len(), side.pow(3));
-        let bytes: Vec<u8> = field.iter().flat_map(|x| x.to_ne_bytes()).collect();
+        // Halves are what the texture stores. Android's emulator loses whole floats on the way.
+        let bytes: Vec<u8> = field.iter().flat_map(|&x| f16::from_f32(x).to_ne_bytes()).collect();
         let (s, data) = (side as i32, PixelUnpackData::Slice(Some(&bytes)));
         // SAFETY: the length of `field` was checked against the size of the texture.
         unsafe {
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_3D, Some(self.water));
-            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 2);
             if side == self.water_side {
-                gl.tex_sub_image_3d(glow::TEXTURE_3D, 0, 0, 0, 0, s, s, s, glow::RED, glow::FLOAT, data);
+                gl.tex_sub_image_3d(glow::TEXTURE_3D, 0, 0, 0, 0, s, s, s, glow::RED, glow::HALF_FLOAT, data);
             } else {
-                gl.tex_image_3d(glow::TEXTURE_3D, 0, glow::R16F as i32, s, s, s, 0, glow::RED, glow::FLOAT, data);
+                gl.tex_image_3d(glow::TEXTURE_3D, 0, glow::R16F as i32, s, s, s, 0, glow::RED, glow::HALF_FLOAT, data);
                 self.water_side = side;
             }
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
             gl.bind_texture(glow::TEXTURE_3D, None);
         }
     }
