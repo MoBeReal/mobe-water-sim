@@ -3,15 +3,15 @@
 use crate::lamps::LightPanel;
 use eframe::egui::{self, Align2, Color32, Key, PointerButton, RichText, Sense, Slider, ThemePreference, Vec2};
 use eframe::{egui_glow, glow};
+use mobe_water_sim::lights::Light;
+use mobe_water_sim::math::*;
+use mobe_water_sim::render::{Camera, Renderer, Scene};
+use mobe_water_sim::shape::Shape;
+use mobe_water_sim::solver::{Forces, Pose};
+use mobe_water_sim::worker::{Frame, Order, spawn};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use water_cube::lights::Light;
-use water_cube::math::*;
-use water_cube::render::{Camera, Renderer, Scene};
-use water_cube::shape::Shape;
-use water_cube::solver::{Forces, Pose};
-use water_cube::worker::{Frame, Order, spawn};
 
 const DETAILS: [(&str, Option<usize>); 5] =
     [("Automatic", None), ("Fast", Some(28)), ("Balanced", Some(40)), ("Fine", Some(52)), ("Finest", Some(64))];
@@ -183,7 +183,7 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Result<Self, String> {
-        let gl = cc.gl.as_ref().ok_or("Water Cube needs OpenGL 3.3 or newer.")?;
+        let gl = cc.gl.as_ref().ok_or("MoBe Water Sim needs OpenGL 3.3 or newer.")?;
         let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
         let renderer = Renderer::new(gl, settings.shape)?;
         let settings_shape = settings.shape;

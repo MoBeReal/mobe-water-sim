@@ -1,4 +1,4 @@
-# Water Cube
+# MoBe Water Sim
 
 Blue water in a glass vessel that you can turn with the mouse: a cube, sphere, egg, capsule, cylinder, cone, donut,
 hourglass, wine bottle or vase. The water is a real-time 3D fluid simulation.
@@ -9,7 +9,7 @@ hourglass, wine bottle or vase. The water is a real-time 3D fluid simulation.
 cargo run --release
 ```
 
-You need Rust 1.95 or newer and a graphics card with OpenGL 3.3. The finished program is `target\release\water-cube.exe`.
+You need Rust 1.95 or newer and a graphics card with OpenGL 3.3. The finished program is `target\release\mobe-water-sim.exe`.
 
 ## Controls
 
@@ -65,3 +65,7 @@ written from the same numbers, and the tests then try the new vessel too: `cargo
 `cargo test --release` checks that the water settles flat, keeps its volume, survives hard spinning and
 drains through the hourglass.
 `cargo run --release --example bench` times the solver.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

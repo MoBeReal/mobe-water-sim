@@ -1,6 +1,6 @@
 //! `cargo run --release --example bench`: how long one step takes at each level of detail.
+use mobe_water_sim::{math::Quat, shape::Shape, solver::*, worker::best_size};
 use std::time::Instant;
-use water_cube::{math::Quat, shape::Shape, solver::*, worker::best_size};
 
 fn main() {
     let turn = Quat::turn([0.0, 0.0, 0.2]);

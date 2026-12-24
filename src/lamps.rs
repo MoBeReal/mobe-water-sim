@@ -1,9 +1,9 @@
 //! Everything for arranging the lamps: handles in the picture, and the Lights window.
 
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, RichText, Sense, Slider, Stroke, Vec2};
-use water_cube::lights::{HIGHEST, LOWEST, Light, MAX_LIGHTS, NEW_COLOURS, REACH, presets};
-use water_cube::math::Vec3;
-use water_cube::render::Camera;
+use mobe_water_sim::lights::{HIGHEST, LOWEST, Light, MAX_LIGHTS, NEW_COLOURS, REACH, presets};
+use mobe_water_sim::math::Vec3;
+use mobe_water_sim::render::Camera;
 
 /// Width of the Lights window's contents.
 pub const WIDTH: f32 = 262.0;
