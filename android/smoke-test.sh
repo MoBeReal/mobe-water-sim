@@ -17,6 +17,7 @@ finish() {
         adb logcat -d -b events | grep -E "$app|wm_|am_(kill|proc|crash|anr)" | tail -60
         pids=$(grep -oE "Start proc [0-9]+:$app" "$out/logcat.txt" | grep -oE "[0-9]+" | paste -sd "|")
         grep -E "$app|lowmemorykiller|lmkd|died|ANR in|^[^ ]+ [^ ]+ +(${pids:-none}) " "$out/logcat.txt" | cut -c1-300 | tail -150
+        adb logcat -d -b all | grep -m1 -B150 -A40 "wm_finish_activity.*$app" | cut -c1-300
     fi
     exit $result
 }

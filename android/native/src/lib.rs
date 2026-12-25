@@ -86,7 +86,9 @@ fn android_main(android: AndroidApp) {
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc, Some(Box::new(device)))?))),
     );
-    if let Err(e) = run {
-        eprintln!("{e}"); // shows up in logcat
+    // Shows up in logcat. It should never get here: Back only puts the app in the background.
+    match run {
+        Ok(()) => eprintln!("the window closed"),
+        Err(e) => eprintln!("{e}"),
     }
 }
