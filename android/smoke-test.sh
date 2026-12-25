@@ -13,7 +13,10 @@ finish() {
     if [ $result != 0 ]; then
         adb devices
         adb logcat -d -b crash | tail -60
-        grep -E "$app|lowmemorykiller|lmkd|died|ANR in" "$out/logcat.txt" | tail -40
+        # Why the system started, closed or restarted it, and everything it said itself.
+        adb logcat -d -b events | grep -E "$app|wm_|am_(kill|proc|crash|anr)" | tail -60
+        pids=$(grep -oE "Start proc [0-9]+:$app" "$out/logcat.txt" | grep -oE "[0-9]+" | paste -sd "|")
+        grep -E "$app|lowmemorykiller|lmkd|died|ANR in|^[^ ]+ [^ ]+ +(${pids:-none}) " "$out/logcat.txt" | cut -c1-300 | tail -150
     fi
     exit $result
 }
@@ -28,6 +31,7 @@ picture() {
 # Waits for water in the vessel, up to two minutes: at least 3 % of the screen has to be clearly blue.
 water() {
     for _ in {1..12}; do
+        running || { echo "The app isn't running (waiting for water)"; exit 1; } # the wallpaper is blue too
         ! blue || return 0
         sleep 10
     done
