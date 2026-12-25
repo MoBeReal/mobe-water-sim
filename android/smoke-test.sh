@@ -76,6 +76,19 @@ sleep 5
 water
 picture returned
 
+# A new wallpaper or theme changes the system's resources. Android restarts activities that don't expect
+# that, which would close the app.
+before=$(adb shell pidof "$app")
+adb shell cmd overlay enable --user 0 com.android.internal.display.cutout.emulation.corner
+sleep 8
+echo "Restarted for the new theme:"
+adb logcat -d -b events | grep "wm_relaunch.*80000000" || echo "nothing"
+after=$(adb shell pidof "$app" || true)
+if [[ $before != "$after" ]]; then
+    echo "The app closed when the theme changed"
+    exit 1
+fi
+
 # Back leaves the app.
 adb shell input keyevent BACK
 sleep 8
