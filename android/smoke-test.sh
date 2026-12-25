@@ -52,6 +52,7 @@ sys.exit(share < 0.03)'
 }
 
 adb install -r "$apk"
+adb logcat -G 16M # keeps the first start in there
 adb logcat -c
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell am start -W -n "$app/.MainActivity"
@@ -92,7 +93,10 @@ sleep 10
 water
 picture restarted
 
-if adb logcat -d | grep -E "FATAL EXCEPTION|panicked at|Fatal signal|MoBe Water Sim needs"; then
+# Other apps on the emulator crash now and then, so only this app's own messages count.
+adb logcat -d > "$out/logcat.txt"
+pids=$(grep -oE "Start proc [0-9]+:$app" "$out/logcat.txt" | grep -oE "[0-9]+" | paste -sd "|")
+if grep -E "^[^ ]+ +[^ ]+ +($pids) " "$out/logcat.txt" | grep -E "FATAL EXCEPTION|panicked at|Fatal signal|MoBe Water Sim needs"; then
     echo "Something went wrong; see logcat.txt"
     exit 1
 fi
