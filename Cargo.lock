@@ -1203,6 +1203,7 @@ dependencies = [
  "jni",
  "mobe-water-sim",
  "rayon",
+ "winit",
 ]
 
 [[package]]

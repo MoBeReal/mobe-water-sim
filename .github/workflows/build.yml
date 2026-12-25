@@ -70,6 +70,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          cache: gradle
 
       - name: Get the Android tools
         run: |

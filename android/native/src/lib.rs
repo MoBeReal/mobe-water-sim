@@ -3,12 +3,18 @@
 
 use android_activity::AndroidApp;
 use android_activity::ndk::configuration::UiModeNight;
+use eframe::{EframeWinitApplication, UserEvent};
 use jni::objects::JObject;
 use jni::{JavaVM, jni_sig, jni_str};
 use mobe_water_sim::app::{App, Device, Phone};
 use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use winit::application::ApplicationHandler;
+use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::platform::android::EventLoopBuilderExtAndroid;
+use winit::window::WindowId;
 
 /// The latest from `MainActivity`.
 static PHONE: Mutex<Phone> = Mutex::new(Phone { up: None, insets: [0.0; 4], night: false });
@@ -68,26 +74,89 @@ impl Device for ThisPhone {
     }
 }
 
+/// Passes everything on to eframe, but nothing about the window before there is one. Android may already
+/// report the focus or a changed setting by then, and eframe would take that for the end of the app.
+struct Patient<'a> {
+    app: EframeWinitApplication<'a>,
+    has_window: bool,
+    focus: Option<(WindowId, WindowEvent)>,
+}
+
+impl ApplicationHandler<UserEvent> for Patient<'_> {
+    fn resumed(&mut self, events: &ActiveEventLoop) {
+        self.app.resumed(events);
+        self.has_window = true;
+        if let Some((window, focus)) = self.focus.take() {
+            self.app.window_event(events, window, focus);
+        }
+    }
+
+    fn window_event(&mut self, events: &ActiveEventLoop, window: WindowId, event: WindowEvent) {
+        if self.has_window {
+            self.app.window_event(events, window, event);
+        } else if let WindowEvent::Focused(_) = event {
+            self.focus = Some((window, event));
+        }
+    }
+
+    fn new_events(&mut self, events: &ActiveEventLoop, cause: StartCause) {
+        self.app.new_events(events, cause);
+    }
+
+    fn user_event(&mut self, events: &ActiveEventLoop, event: UserEvent) {
+        self.app.user_event(events, event);
+    }
+
+    fn device_event(&mut self, events: &ActiveEventLoop, device: DeviceId, event: DeviceEvent) {
+        self.app.device_event(events, device, event);
+    }
+
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        self.app.about_to_wait(events);
+    }
+
+    fn suspended(&mut self, events: &ActiveEventLoop) {
+        self.app.suspended(events);
+    }
+
+    fn exiting(&mut self, events: &ActiveEventLoop) {
+        self.app.exiting(events);
+    }
+
+    fn memory_warning(&mut self, events: &ActiveEventLoop) {
+        self.app.memory_warning(events);
+    }
+}
+
+fn run(android: AndroidApp) -> eframe::Result {
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Glow,
+        persistence_path: android.internal_data_path().map(|p| p.join("app.ron")),
+        ..Default::default()
+    };
+    let events = EventLoop::with_user_event().with_android_app(android.clone()).build()?;
+    let device = ThisPhone(android);
+    let app = eframe::create_native(
+        "MoBe Water Sim",
+        options,
+        Box::new(|cc| {
+            let app = App::new(cc, Some(Box::new(device))).inspect_err(|e| eprintln!("{e}"))?;
+            Ok(Box::new(app))
+        }),
+        &events,
+    );
+    events.run_app(&mut Patient { app, has_window: false, focus: None })?;
+    Ok(())
+}
+
 #[unsafe(no_mangle)]
 fn android_main(android: AndroidApp) {
     // About half of a phone's cores are fast ones. Waiting for the slow ones would hold up every step.
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     let _ = rayon::ThreadPoolBuilder::new().num_threads((cores / 2).max(2)).build_global();
 
-    let options = eframe::NativeOptions {
-        renderer: eframe::Renderer::Glow,
-        persistence_path: android.internal_data_path().map(|p| p.join("app.ron")),
-        android_app: Some(android.clone()),
-        ..Default::default()
-    };
-    let device = ThisPhone(android);
-    let run = eframe::run_native(
-        "MoBe Water Sim",
-        options,
-        Box::new(|cc| Ok(Box::new(App::new(cc, Some(Box::new(device)))?))),
-    );
     // Shows up in logcat. It should never get here: Back only puts the app in the background.
-    match run {
+    match run(android) {
         Ok(()) => eprintln!("the window closed"),
         Err(e) => eprintln!("{e}"),
     }
