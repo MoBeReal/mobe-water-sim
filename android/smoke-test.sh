@@ -52,21 +52,73 @@ print(f"Water covers {share:.1%} of the screen")
 sys.exit(share < 0.03)'
 }
 
-adb logcat -G 16M
-adb shell settings put secure immersive_mode_confirmations confirmed
-bad=0
-for n in {1..70}; do
-    if true; then adb uninstall "$app" > /dev/null || true; adb install -r "$apk" > /dev/null; else adb shell am force-stop "$app"; fi
-    adb logcat -c || true
-    for _ in 1 2 3 4 5 6; do adb shell 'timeout 4 sh -c "while :; do :; done"' & done 2> /dev/null
-    adb shell am start -W -n "$app/.MainActivity" | grep -E "State|Total" | tr '\n' ' '
-    wait
-    if adb shell pidof "$app" > /dev/null; then echo "$n fine"; else
-        bad=$((bad + 1)); echo "=== $n closed"
-        adb logcat -d -b all > "$out/$n.txt"
-        pid=$(grep -oE "Start proc [0-9]+:$app" "$out/$n.txt" | tail -1 | grep -oE "[0-9]+" | head -1)
-        grep -E "^[^ ]+ +[^ ]+ +$pid |MoBeWaterSim|wm_.*$app|$pid.*(died|kill)|am_proc.*$app|Force.*$app|liblog" "$out/$n.txt" | cut -c1-260 | tail -110
-    fi
+# A freshly booted emulator is too busy for a minute or two to run any app properly.
+for _ in {1..30}; do
+    load=$(adb shell cat /proc/loadavg | cut -d. -f1)
+    (( load >= 4 )) || break
+    sleep 5
 done
-echo "closed $bad times"
-exit $((bad > 0))
+echo "Load before the test: $load"
+
+adb install -r "$apk"
+adb logcat -G 16M # keeps the first start in there
+adb logcat -c
+adb shell settings put secure immersive_mode_confirmations confirmed
+adb shell am start -W -n "$app/.MainActivity"
+sleep 10
+water
+picture start
+
+# Tilt it, if this is an emulator.
+if adb emu sensor set acceleration 4.9:8.5:0 > /dev/null; then
+    sleep 10
+    picture tilted
+    adb emu sensor set acceleration 0:9.81:0
+fi
+
+# Turn the cube, leave the app and come back.
+adb shell input swipe 200 900 800 900 600
+adb shell input keyevent HOME
+sleep 3
+adb shell am start -W -n "$app/.MainActivity"
+sleep 5
+water
+picture returned
+
+# A new wallpaper or theme changes the system's resources. Android restarts activities that don't expect
+# that, which would close the app.
+before=$(adb shell pidof "$app")
+adb shell cmd overlay enable --user 0 com.android.internal.display.cutout.emulation.corner
+sleep 8
+echo "Restarted for the new theme:"
+adb logcat -d -b events | grep "wm_relaunch.*80000000" || echo "nothing"
+after=$(adb shell pidof "$app" || true)
+if [[ $before != "$after" ]]; then
+    echo "The app closed when the theme changed"
+    exit 1
+fi
+
+# Back leaves the app.
+adb shell input keyevent BACK
+sleep 8
+front=$(adb shell dumpsys activity activities | grep "ResumedActivity" || true)
+echo "In front: $front"
+if [[ -z $front || $front == *"$app"* ]]; then
+    echo "Back didn't leave the app"
+    exit 1
+fi
+
+# A fresh start remembers the settings.
+adb shell am force-stop "$app"
+adb shell am start -W -n "$app/.MainActivity"
+sleep 10
+water
+picture restarted
+
+# Other apps on the emulator crash now and then, so only this app's own messages count.
+adb logcat -d > "$out/logcat.txt"
+pids=$(grep -oE "Start proc [0-9]+:$app" "$out/logcat.txt" | grep -oE "[0-9]+" | paste -sd "|")
+if grep -E "^[^ ]+ +[^ ]+ +($pids) " "$out/logcat.txt" | grep -E "FATAL EXCEPTION|panicked at|Fatal signal|MoBe Water Sim needs"; then
+    echo "Something went wrong; see logcat.txt"
+    exit 1
+fi
