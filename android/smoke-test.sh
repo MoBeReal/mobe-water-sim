@@ -55,16 +55,17 @@ sys.exit(share < 0.03)'
 adb logcat -G 16M
 adb shell settings put secure immersive_mode_confirmations confirmed
 bad=0
-for n in {1..45}; do
-    if (( n % 3 == 1 )); then adb uninstall "$app" > /dev/null || true; adb install -r "$apk" > /dev/null; else adb shell am force-stop "$app"; fi
+for n in {1..70}; do
+    if true; then adb uninstall "$app" > /dev/null || true; adb install -r "$apk" > /dev/null; else adb shell am force-stop "$app"; fi
     adb logcat -c || true
-    for _ in 1 2 3 4 5 6; do adb shell 'timeout 5 sh -c "while :; do :; done"' & done 2> /dev/null
+    for _ in 1 2 3 4 5 6; do adb shell 'timeout 4 sh -c "while :; do :; done"' & done 2> /dev/null
     adb shell am start -W -n "$app/.MainActivity" | grep -E "State|Total" | tr '\n' ' '
     wait
     if adb shell pidof "$app" > /dev/null; then echo "$n fine"; else
         bad=$((bad + 1)); echo "=== $n closed"
         adb logcat -d -b all > "$out/$n.txt"
-        grep -E "MoBeWaterSim|RustStd|RustPanic|wm_(finish|relaunch|create|on_).*|System.exit|watersim|FATAL|liblog|logd" "$out/$n.txt" | cut -c1-260 | head -90
+        pid=$(grep -oE "Start proc [0-9]+:$app" "$out/$n.txt" | tail -1 | grep -oE "[0-9]+" | head -1)
+        grep -E "^[^ ]+ +[^ ]+ +$pid |MoBeWaterSim|wm_.*$app|$pid.*(died|kill)|am_proc.*$app|Force.*$app|liblog" "$out/$n.txt" | cut -c1-260 | tail -110
     fi
 done
 echo "closed $bad times"
