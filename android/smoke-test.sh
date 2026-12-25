@@ -4,7 +4,24 @@
 set -euo pipefail
 apk=$1 out=$2 app=io.github.mobereal.watersim
 mkdir -p "$out"
-trap 'adb logcat -d > "$out/logcat.txt"; adb logcat -d -s RustStdoutStderr' EXIT
+# Whatever went wrong should be in the output.
+finish() {
+    result=$?
+    set +e
+    adb logcat -d > "$out/logcat.txt"
+    adb logcat -d -s RustStdoutStderr
+    if [ $result != 0 ]; then
+        adb devices
+        adb logcat -d -b crash | tail -60
+        # Why the system started, closed or restarted it, and everything it said itself.
+        adb logcat -d -b events | grep -E "$app|wm_|am_(kill|proc|crash|anr)" | tail -60
+        pids=$(grep -oE "Start proc [0-9]+:$app" "$out/logcat.txt" | grep -oE "[0-9]+" | paste -sd "|")
+        grep -E "$app|lowmemorykiller|lmkd|died|ANR in|^[^ ]+ [^ ]+ +(${pids:-none}) " "$out/logcat.txt" | cut -c1-300 | tail -150
+        adb logcat -d -b all | grep -m1 -B150 -A40 "wm_finish_activity.*$app" | cut -c1-300
+    fi
+    exit $result
+}
+trap finish EXIT
 
 running() { adb shell pidof "$app" > /dev/null; }
 picture() {
@@ -15,6 +32,7 @@ picture() {
 # Waits for water in the vessel, up to two minutes: at least 3 % of the screen has to be clearly blue.
 water() {
     for _ in {1..12}; do
+        running || { echo "The app isn't running (waiting for water)"; exit 1; } # the wallpaper is blue too
         ! blue || return 0
         sleep 10
     done
@@ -34,7 +52,16 @@ print(f"Water covers {share:.1%} of the screen")
 sys.exit(share < 0.03)'
 }
 
+# A freshly booted emulator is too busy for a minute or two to run any app properly.
+for _ in {1..30}; do
+    load=$(adb shell cat /proc/loadavg | cut -d. -f1)
+    (( load >= 4 )) || break
+    sleep 5
+done
+echo "Load before the test: $load"
+
 adb install -r "$apk"
+adb logcat -G 16M # keeps the first start in there
 adb logcat -c
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell am start -W -n "$app/.MainActivity"
@@ -58,6 +85,19 @@ sleep 5
 water
 picture returned
 
+# A new wallpaper or theme changes the system's resources. Android restarts activities that don't expect
+# that, which would close the app.
+before=$(adb shell pidof "$app")
+adb shell cmd overlay enable --user 0 com.android.internal.display.cutout.emulation.corner
+sleep 8
+echo "Restarted for the new theme:"
+adb logcat -d -b events | grep "wm_relaunch.*80000000" || echo "nothing"
+after=$(adb shell pidof "$app" || true)
+if [[ $before != "$after" ]]; then
+    echo "The app closed when the theme changed"
+    exit 1
+fi
+
 # Back leaves the app.
 adb shell input keyevent BACK
 sleep 8
@@ -75,7 +115,10 @@ sleep 10
 water
 picture restarted
 
-if adb logcat -d | grep -E "FATAL EXCEPTION|panicked at|Fatal signal|MoBe Water Sim needs"; then
+# Other apps on the emulator crash now and then, so only this app's own messages count.
+adb logcat -d > "$out/logcat.txt"
+pids=$(grep -oE "Start proc [0-9]+:$app" "$out/logcat.txt" | grep -oE "[0-9]+" | paste -sd "|")
+if grep -E "^[^ ]+ +[^ ]+ +($pids) " "$out/logcat.txt" | grep -E "FATAL EXCEPTION|panicked at|Fatal signal|MoBe Water Sim needs"; then
     echo "Something went wrong; see logcat.txt"
     exit 1
 fi

@@ -9,6 +9,7 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.DisplayCutout;
 import android.view.Surface;
 import android.view.View;
@@ -61,7 +62,14 @@ public final class MainActivity extends NativeActivity implements SensorEventLis
     }
 
     @Override
+    public void finish() {
+        Log.i("MoBeWaterSim", "Closing", new Throwable("asked for here")); // the app isn't meant to close itself
+        super.finish();
+    }
+
+    @Override
     protected void onDestroy() {
+        Log.i("MoBeWaterSim", "Ending; the screen is being replaced: " + isChangingConfigurations());
         // The Rust side can only start once per process, so the next start gets a fresh one.
         // Settings were already saved when the app left the screen.
         System.exit(0);

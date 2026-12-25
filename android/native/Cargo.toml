@@ -15,3 +15,4 @@ eframe = { version = "0.38", default-features = false, features = ["android-nati
 jni = "0.22"
 mobe-water-sim = { path = "../.." }
 rayon = "1.12"
+winit = { version = "0.30", default-features = false } # the one eframe uses

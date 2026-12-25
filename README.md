@@ -106,17 +106,17 @@ GitHub builds and tests every push to `main` (see `.github/workflows/build.yml`)
 `Cargo.toml`, run `cargo build` so that `Cargo.lock` follows, commit, and push a matching tag:
 
 ```
-git tag v0.5.2
-git push origin main v0.5.2
+git tag v0.6.0
+git push origin main v0.6.0
 ```
 
 GitHub then publishes a release with the `.exe` and the `.apk` attached. It stops if the tag doesn't match the version.
 
 Android only installs an update that is signed with the same key as the version before. To sign releases with your own key, make
 one with `keytool -genkeypair -v -keystore key.jks -alias water -keyalg RSA -validity 10000`, keep it safe and private, and add
-these secrets to the repository on GitHub: `ANDROID_KEYSTORE_BASE64` (the file, encoded with `base64 -w0 key.jks`),
-`ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Without them every build gets a throwaway key, and the old version has to be
-uninstalled before a new one goes on.
+these secrets to the repository on GitHub: `ANDROID_KEYSTORE_BASE64` (the file, encoded with `base64 -w0 key.jks`) and
+`ANDROID_KEYSTORE_PASSWORD`. Without them a release stops, and other builds get a throwaway key: such a version has to be
+uninstalled before another one goes on.
 
 ## License
 
