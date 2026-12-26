@@ -1,15 +1,18 @@
-//! Starts MoBe Water Sim on Android. `MainActivity.java` passes on the tilt and the edges of the screen.
+//! Starts MoBe Water Sim on Android. `MainActivity.java` passes on the tilt and the edges of the screen, and
+//! downloads and installs updates.
 #![cfg(target_os = "android")]
 
 use android_activity::AndroidApp;
 use android_activity::ndk::configuration::UiModeNight;
 use eframe::{EframeWinitApplication, UserEvent};
-use jni::objects::JObject;
-use jni::{JavaVM, jni_sig, jni_str};
+use jni::objects::{JObject, JString};
+use jni::{Env, JavaVM, jni_sig, jni_str};
 use mobe_water_sim::app::{App, Device, Phone};
+use mobe_water_sim::update::{Installed, System};
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -49,7 +52,71 @@ extern "system" fn Java_io_github_mobereal_watersim_MainActivity_inset(
     update(|p| p.insets = [left, top, right, bottom].map(|x| x as f32));
 }
 
+#[derive(Clone)]
 struct ThisPhone(AndroidApp);
+
+impl ThisPhone {
+    /// Runs something with the `MainActivity`.
+    fn with_activity<T>(
+        &self,
+        act: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>,
+    ) -> jni::errors::Result<T> {
+        // SAFETY: both pointers belong to the running activity, and the reference is only borrowed.
+        unsafe { JavaVM::from_raw(self.0.vm_as_ptr().cast()) }.attach_current_thread(|env| {
+            let activity = unsafe { JObject::from_raw(env, self.0.activity_as_ptr().cast()) };
+            act(env, &activity)
+        })
+    }
+}
+
+/// `MainActivity` answers with what went wrong, or null.
+fn check(env: &mut Env, answer: JObject) -> jni::errors::Result<Result<(), String>> {
+    if answer.is_null() {
+        return Ok(Ok(()));
+    }
+    Ok(Err(env.cast_local::<JString>(answer)?.try_to_string(env)?))
+}
+
+impl System for ThisPhone {
+    fn asset(&self) -> &'static str {
+        "-android.apk"
+    }
+
+    /// In the folder for temporary files, where `UpdateFile.java` expects it.
+    fn file(&self) -> PathBuf {
+        let files = self.0.internal_data_path().unwrap_or_default();
+        files.with_file_name("cache").join("update.apk")
+    }
+
+    fn read(&self, url: &str) -> Result<String, String> {
+        let file = self.file().with_extension("json");
+        self.save(url, &file)?;
+        std::fs::read_to_string(file).map_err(|e| e.to_string())
+    }
+
+    fn save(&self, url: &str, to: &Path) -> Result<(), String> {
+        let _ = to.parent().map(std::fs::create_dir_all);
+        self.with_activity(|env, activity| {
+            let (url, to) = (env.new_string(url)?, env.new_string(to.to_string_lossy())?);
+            let sig = jni_sig!((JString, JString) -> JString);
+            let answer = env.call_method(activity, jni_str!("save"), sig, &[(&url).into(), (&to).into()])?.l()?;
+            check(env, answer)
+        })
+        .unwrap_or_else(|e| Err(e.to_string()))
+    }
+
+    fn install(&self, _file: &Path) -> Result<Installed, String> {
+        self.with_activity(|env, activity| {
+            let answer = env.call_method(activity, jni_str!("installUpdate"), jni_sig!(() -> JString), &[])?.l()?;
+            check(env, answer)
+        })
+        .unwrap_or_else(|e| Err(e.to_string()))
+        .map(|()| Installed::Asked)
+    }
+
+    /// The download stays while it is still to be installed; Android clears the folder when it needs the space.
+    fn tidy(&self) {}
+}
 
 impl Device for ThisPhone {
     fn read(&self, follows_tilt: bool) -> Phone {
@@ -62,11 +129,9 @@ impl Device for ThisPhone {
     /// What Back does in most apps. Closing the window instead would leave an empty screen behind:
     /// eframe then waits for the window to be destroyed, which Android never reports.
     fn leave(&self) {
-        // SAFETY: both pointers belong to the running activity, and the reference is only borrowed.
-        let left = unsafe { JavaVM::from_raw(self.0.vm_as_ptr().cast()) }.attach_current_thread(|env| {
-            let activity = unsafe { JObject::from_raw(env, self.0.activity_as_ptr().cast()) };
-            env.call_method(&activity, jni_str!("moveTaskToBack"), jni_sig!((bool) -> bool), &[true.into()])?;
-            jni::errors::Result::Ok(())
+        let left = self.with_activity(|env, activity| {
+            env.call_method(activity, jni_str!("moveTaskToBack"), jni_sig!((bool) -> bool), &[true.into()])?;
+            Ok(())
         });
         if let Err(e) = left {
             eprintln!("could not leave: {e}");
@@ -140,7 +205,8 @@ fn run(android: AndroidApp) -> eframe::Result {
         "MoBe Water Sim",
         options,
         Box::new(|cc| {
-            let app = App::new(cc, Some(Box::new(device))).inspect_err(|e| eprintln!("{e}"))?;
+            let app = App::new(cc, Some(Box::new(device.clone())), Some(Arc::new(device)))
+                .inspect_err(|e| eprintln!("{e}"))?;
             Ok(Box::new(app))
         }),
         &events,

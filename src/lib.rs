@@ -7,4 +7,5 @@ pub mod render;
 pub mod shape;
 pub mod solver;
 pub mod spill;
+pub mod update;
 pub mod worker;

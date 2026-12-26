@@ -28,6 +28,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "MoBe Water Sim phone",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc, Some(Box::new(phone)))?))),
+        Box::new(|cc| Ok(Box::new(App::new(cc, Some(Box::new(phone)), None)?))),
     )
 }

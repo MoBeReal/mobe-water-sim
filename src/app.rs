@@ -6,6 +6,7 @@ use crate::math::*;
 use crate::render::{Camera, LOOKS_DOWN, Renderer, Scene, held};
 use crate::shape::Shape;
 use crate::solver::{Forces, Pose};
+use crate::update::{State, System, Updater, VERSION};
 use crate::worker::{Frame, Order, spawn};
 use eframe::egui::{self, Align2, Color32, Key, PointerButton, RichText, Sense, Slider, ThemePreference, Vec2};
 use eframe::{egui_glow, glow};
@@ -37,6 +38,8 @@ struct Settings {
     show_lights: bool,
     /// On a phone: the water stays level when the phone is tilted.
     tilt: bool,
+    /// Look for a newer version at start-up.
+    check_updates: bool,
 }
 
 impl Default for Settings {
@@ -53,6 +56,7 @@ impl Default for Settings {
             ambient: 1.0,
             show_lights: true,
             tilt: true,
+            check_updates: true,
         }
     }
 }
@@ -238,11 +242,18 @@ pub struct App {
     roll: f32,
     /// Two fingers have been on the picture since it was last touched.
     pinched: bool,
+    updater: Option<Updater>,
+    /// The version that the user doesn't want to hear about until the next start.
+    put_off: Option<String>,
 }
 
 impl App {
-    /// Pass `phone` to arrange everything for a phone.
-    pub fn new(cc: &eframe::CreationContext<'_>, phone: Option<Box<dyn Device>>) -> Result<Self, String> {
+    /// Pass `phone` to arrange everything for a phone, and `system` if the app can update itself.
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        phone: Option<Box<dyn Device>>,
+        system: Option<Arc<dyn System>>,
+    ) -> Result<Self, String> {
         let gl = cc.gl.as_ref().ok_or("MoBe Water Sim needs OpenGL 3.3 or OpenGL ES 3.0, or newer.")?;
         let stored = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY));
         // On a phone, the Lights window would hide the cube, so it waits to be asked for.
@@ -305,6 +316,8 @@ impl App {
             more: false,
             roll: 0.0,
             pinched: false,
+            updater: system.map(Updater::new),
+            put_off: None,
         };
         app.restart();
         Ok(app)
@@ -593,6 +606,75 @@ impl App {
             }
             ui.ctx().set_theme(theme);
         });
+        self.version(ui);
+    }
+
+    /// Which version this is, and whether there is a newer one.
+    fn version(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.set_row_height(ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y);
+            ui.label(format!("Version {VERSION}"));
+            let Some(updater) = &mut self.updater else { return };
+            let state = updater.state();
+            let busy = matches!(state, State::Checking | State::Downloading(_) | State::Restart);
+            if ui.add_enabled(!busy, egui::Button::new("Check for updates")).clicked() {
+                self.put_off = None;
+                updater.check(true);
+            }
+            ui.checkbox(&mut self.settings.check_updates, "Check at start-up");
+            match state {
+                State::Checking => ui.label("Checking…"),
+                State::UpToDate => ui.label("This is the newest version."),
+                State::CheckFailed(why) => ui.label(why),
+                State::Available(new) => ui.label(format!("Version {} is available.", new.version)),
+                _ => return,
+            };
+        });
+    }
+
+    /// Offers a newer version at the top of the picture.
+    fn offer_update(&mut self, ctx: &egui::Context, safe: egui::Rect) {
+        let Some(updater) = &mut self.updater else { return };
+        if self.settings.check_updates {
+            updater.check_daily();
+        }
+        let state = updater.state();
+        let new = match &state {
+            State::Restart => return ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            State::Available(new) | State::UpdateFailed(new, _) if self.put_off.as_ref() != Some(&new.version) => new,
+            State::Downloading(new) => new,
+            _ => return,
+        };
+        egui::Area::new(egui::Id::unique("update"))
+            .anchor(Align2::CENTER_TOP, Vec2::new(0.0, 44.0))
+            .constrain(true)
+            .show(ctx, |ui| {
+                ui.set_max_width((safe.width() - 44.0).min(460.0));
+                egui::Frame::window(ui.style()).inner_margin(14).corner_radius(14).show(ui, |ui| {
+                    if let State::Downloading(_) = state {
+                        ui.label(RichText::new(format!("Getting version {}", new.version)).strong());
+                        ui.add(egui::ProgressBar::new(updater.progress(new)).show_percentage());
+                        return;
+                    }
+                    let mut again = "Update";
+                    if let State::UpdateFailed(_, why) = &state {
+                        ui.label(RichText::new(format!("Version {} couldn't be installed", new.version)).strong());
+                        ui.label(why);
+                        again = "Try again";
+                    } else {
+                        ui.label(RichText::new(format!("Version {} is available", new.version)).strong());
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(again).clicked() {
+                            updater.update();
+                        }
+                        if ui.button("Later").clicked() {
+                            self.put_off = Some(new.version.clone());
+                        }
+                        ui.hyperlink_to("See it on GitHub", &new.page);
+                    });
+                });
+            });
     }
 }
 
@@ -707,6 +789,7 @@ impl eframe::App for App {
             let Settings { lights, ambient, show_lights, .. } = &mut self.settings;
             self.lamps.window(ui.ctx(), self.covered, show_lights, lights, ambient);
         }
+        self.offer_update(ui.ctx(), safe);
         self.covered = panel.response.rect.height() + 14.0 + (area.bottom() - safe.bottom());
         ui.ctx().request_repaint();
     }
