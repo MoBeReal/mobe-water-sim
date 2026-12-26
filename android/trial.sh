@@ -22,7 +22,14 @@ sleep 3; picture pressed
 sleep 20; picture asked
 adb shell dumpsys activity activities | grep ResumedActivity
 tap Settings; sleep 4; picture settings
-tap "Allow from this source|Allow permission"; sleep 3; adb shell input tap 75 200; sleep 5; picture allowed; adb shell dumpsys activity activities | grep ResumedActivity
+tap "Allow from this source|Allow permission"; sleep 10
+stack() { echo "STACK $1"; adb shell dumpsys activity activities | grep -E "Hist +#|ResumedActivity|mCurrentFocus"; }
+stack before-back
+for i in 1 2 3 4; do adb shell dumpsys activity activities | grep -q "topResumedActivity.*settings" || break
+ adb shell input keyevent BACK; sleep 6; stack back$i; done
+adb logcat -d -b events | grep -E "wm_|am_" | tail -50
+adb logcat -d | grep -iE "PackageInstaller|InstallStart|spa|unknown" | tail -40
+picture allowed
 pid=$(adb shell pidof $app); echo "app pid: $pid"
 tap Update || tap Install; sleep 30; picture installed; version
 tap Open; sleep 15; picture opened; adb shell dumpsys activity activities | grep ResumedActivity
