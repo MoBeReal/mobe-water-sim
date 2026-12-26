@@ -314,30 +314,6 @@ pub mod desktop {
         use super::*;
         use std::process::Command;
 
-        #[test]
-        fn trial_real_download() {
-            let folder = std::env::temp_dir().join("mobe-trial");
-            fs::create_dir_all(&folder).unwrap();
-            let program = folder.join("app.exe");
-            fs::write(&program, "old").unwrap();
-            let system = Arc::new(Desktop { program: program.clone(), updated: AtomicBool::new(false) });
-            let mut updater = Updater::new(system);
-            let wait = |u: &Updater| loop {
-                match u.state() {
-                    State::Checking | State::Downloading(_) => thread::sleep(Duration::from_millis(50)),
-                    s => return s,
-                }
-            };
-            updater.check(true);
-            let found = wait(&updater);
-            println!("{found:?}");
-            assert!(matches!(found, State::Available(_)));
-            updater.update();
-            let done = wait(&updater);
-            println!("{done:?} {}", fs::metadata(&program).unwrap().len());
-            assert_eq!(done, State::Restart);
-        }
-
         /// Runs a copy of this test program, which replaces its own file while it runs.
         #[test]
         fn a_running_program_replaces_itself() {

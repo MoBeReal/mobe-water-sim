@@ -1455,7 +1455,7 @@ dependencies = [
 
 [[package]]
 name = "mobe-water-sim"
-version = "0.5.9"
+version = "0.7.0"
 dependencies = [
  "eframe",
  "egui",
