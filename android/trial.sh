@@ -22,7 +22,7 @@ sleep 3; picture pressed
 sleep 20; picture asked
 adb shell dumpsys activity activities | grep ResumedActivity
 tap Settings; sleep 4; picture settings
-tap "Allow from this source|Allow permission"; sleep 3; adb shell input keyevent BACK; sleep 5; picture allowed
+tap "Allow from this source|Allow permission"; sleep 3; adb shell input tap 75 200; sleep 5; picture allowed; adb shell dumpsys activity activities | grep ResumedActivity
 pid=$(adb shell pidof $app); echo "app pid: $pid"
 tap Update || tap Install; sleep 30; picture installed; version
 tap Open; sleep 15; picture opened; adb shell dumpsys activity activities | grep ResumedActivity
