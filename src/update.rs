@@ -12,6 +12,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 /// An app that stays open looks again after this long.
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// And after this long if GitHub couldn't be reached, for example because the phone was still offline.
+const RETRY: Duration = Duration::from_secs(10 * 60);
 
 /// What updating needs from the computer or phone. It is called from threads of its own.
 pub trait System: Send + Sync + 'static {
@@ -84,7 +86,8 @@ impl Updater {
 
     /// Looks for a newer version if it has been a day, without a word if that fails.
     pub fn check_daily(&mut self) {
-        let recent = |t: SystemTime| t.elapsed().is_ok_and(|e| e < EVERY);
+        let pause = if matches!(*self.lock(), State::Unknown | State::CheckFailed(_)) { RETRY } else { EVERY };
+        let recent = |t: SystemTime| t.elapsed().is_ok_and(|e| e < pause);
         if !self.checked.is_some_and(recent) {
             self.check(false);
         }
