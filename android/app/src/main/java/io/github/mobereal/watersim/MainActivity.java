@@ -1,6 +1,8 @@
 package io.github.mobereal.watersim;
 
 import android.app.NativeActivity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Insets;
 import android.hardware.Sensor;
@@ -16,8 +18,17 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
-/** The app itself is written in Rust. This tells it about the tilt of the phone and the edges of the screen. */
+/**
+ * The app itself is written in Rust. This tells it about the tilt of the phone and the edges of the screen, and
+ * downloads and installs updates for it.
+ */
 public final class MainActivity extends NativeActivity implements SensorEventListener {
     static {
         System.loadLibrary("water");
@@ -104,6 +115,51 @@ public final class MainActivity extends NativeActivity implements SensorEventLis
 
     @Override
     public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+    /** Saves what is at a web address in a file. Returns what went wrong, or null. The Rust side calls this. */
+    public String save(String address, String file) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(address).openConnection();
+            connection.setConnectTimeout(20_000);
+            connection.setReadTimeout(30_000);
+            connection.setRequestProperty("User-Agent", "mobe-water-sim");
+            int answer = connection.getResponseCode();
+            if (answer != HttpURLConnection.HTTP_OK) {
+                return "GitHub answered with error " + answer + ".";
+            }
+            try (InputStream from = connection.getInputStream(); OutputStream to = new FileOutputStream(file)) {
+                byte[] part = new byte[65536];
+                for (int size; (size = from.read(part)) >= 0; ) {
+                    to.write(part, 0, size);
+                }
+            }
+            return null;
+        } catch (IOException | RuntimeException e) {
+            Log.w("MoBeWaterSim", "Download failed", e);
+            return "The download failed. Check the internet connection.";
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /**
+     * Opens Android's installer with the downloaded update. It asks for permission, and only accepts an app that is
+     * signed with the same key. Returns what went wrong, or null. The Rust side calls this.
+     */
+    public String installUpdate() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(UpdateFile.ADDRESS, UpdateFile.TYPE)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            return null;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Log.w("MoBeWaterSim", "No installer", e);
+            return "This phone doesn't let apps install updates.";
+        }
+    }
 
     @SuppressWarnings("deprecation") // the older way, for Android 10 and before
     private void hideBars() {

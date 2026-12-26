@@ -7,14 +7,21 @@ hourglass, wine bottle or vase. The water is a real-time 3D fluid simulation.
 
 ## Download
 
-Get the latest `MoBeWaterSim-…-windows-x64.exe` from [Releases](https://github.com/MoBeReal/mobe-water-sim/releases). There's
+Get `MoBeWaterSim-windows-x64.exe` from the [latest release](https://github.com/MoBeReal/mobe-water-sim/releases/latest). There's
 nothing to install: put it anywhere and double-click it. Windows may warn about an unknown publisher the first time, because the
 program isn't digitally signed: choose **More info**, then **Run anyway**.
 
 You need a graphics card with OpenGL 3.3, which almost any PC from the last ten years has.
 
-On an Android phone or tablet, open `MoBeWaterSim-…-android.apk` from the same page. Android asks you to allow installing apps
+On an Android phone or tablet, open `MoBeWaterSim-android.apk` from the same page. Android asks you to allow installing apps
 from your browser the first time. You need Android 8 or newer and a 64-bit phone with OpenGL ES 3.0.
+
+## Updates
+
+The app looks for a newer version on GitHub when it starts, and offers it at the top of the picture. **Update** downloads and
+checks it. On Windows the app then replaces itself and starts again; on Android the phone asks you to confirm, and the first time
+also to allow MoBe Water Sim to install apps. Your settings stay. The version number is at the bottom of the controls (on a phone,
+under **More**), next to a button to check now and a switch to stop checking at start-up.
 
 ## Build it yourself
 
@@ -91,9 +98,10 @@ written from the same numbers, and the tests then try the new vessel too: `cargo
 | `src/render.rs` | OpenGL drawing: light on the floor, then the ray-traced view |
 | `src/lights.rs` | What a lamp is, where it may go, and the ready-made arrangements |
 | `src/lamps.rs` | The Lights window and the handles in the picture |
+| `src/update.rs` | Finds newer versions on GitHub and installs them |
 | `src/app.rs` | The window, mouse, keys and controls (egui) |
 | `src/math.rs` | Vectors and rotations |
-| `android/` | The Android app around it: `native` starts the Rust side, `MainActivity.java` reads the tilt |
+| `android/` | The Android app around it: `native` starts the Rust side, `MainActivity.java` reads the tilt and installs updates |
 | `shaders/` | `optics.glsl` follows light through glass, air and water |
 
 `cargo test --release` checks that the water settles flat, keeps its volume, survives hard spinning and
@@ -106,11 +114,12 @@ GitHub builds and tests every push to `main` (see `.github/workflows/build.yml`)
 `Cargo.toml`, run `cargo build` so that `Cargo.lock` follows, commit, and push a matching tag:
 
 ```
-git tag v0.6.0
-git push origin main v0.6.0
+git tag v0.7.0
+git push origin main v0.7.0
 ```
 
 GitHub then publishes a release with the `.exe` and the `.apk` attached. It stops if the tag doesn't match the version.
+Installed apps offer the release as soon as its files are there. Keep the names of the files, because the apps look for them.
 
 Android only installs an update that is signed with the same key as the version before. To sign releases with your own key, make
 one with `keytool -genkeypair -v -keystore key.jks -alias water -keyalg RSA -validity 10000`, keep it safe and private, and add

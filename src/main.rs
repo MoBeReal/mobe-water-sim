@@ -2,6 +2,8 @@
 
 use eframe::egui;
 use mobe_water_sim::app::App;
+use mobe_water_sim::update::{System, desktop::Desktop};
+use std::sync::Arc;
 
 const NAME: &str = "MoBe Water Sim";
 /// What the app was called up to version 0.5.
@@ -21,7 +23,13 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, ..Default::default() };
     keep_settings();
-    eframe::run_native(NAME, options, Box::new(|cc| Ok(Box::new(App::new(cc, None)?))))
+    let desktop = Desktop::new().map(Arc::new);
+    let system = desktop.clone().map(|d| d as Arc<dyn System>);
+    let ended = eframe::run_native(NAME, options, Box::new(|cc| Ok(Box::new(App::new(cc, None, system)?))));
+    if let Some(desktop) = desktop {
+        desktop.restart();
+    }
+    ended
 }
 
 /// Settings are stored under the app's name, so the first run copies the ones from before the renaming.

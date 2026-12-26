@@ -3,7 +3,7 @@ members = ["android/native"]
 
 [package]
 name = "mobe-water-sim"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Water in glass vessels that you can turn and pour: a real-time 3D fluid simulation."
@@ -11,12 +11,18 @@ repository = "https://github.com/MoBeReal/mobe-water-sim"
 license = "MIT"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "links", "persistence", "wayland", "x11"] }
 # Only to add the small symbols that the colour picker uses.
 egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
 half = "2"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+# Downloads updates. On Android, MainActivity.java does that.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["platform-verifier", "rustls"] }
 
 # Used by build.rs to give the .exe its icon on Windows.
 [target.'cfg(windows)'.build-dependencies]
