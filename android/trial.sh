@@ -12,6 +12,7 @@ s=sys.stdin.read(); print(re.findall(r'text=\"([^\"]+)\"',s),file=sys.stderr)
 m=re.search(r'text=\"(?:$1)\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',s)
 if m: a,b,c,d=map(int,m.groups()); print((a+c)//2,(b+d)//2)" > at; [ -s at ] && adb shell input tap $(cat at); }
 for _ in {1..30}; do (( $(adb shell cat /proc/loadavg | cut -d. -f1) < 4 )) && break; sleep 5; done
+for _ in {1..24}; do r=$(adb shell ping -c1 -W1 api.github.com 2>&1); echo "$r" | grep -q "PING" && break; sleep 5; done; echo "$r"
 adb install -r "$apk"; version
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell am start -W -n $app/.MainActivity
