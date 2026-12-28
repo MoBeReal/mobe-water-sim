@@ -76,7 +76,7 @@ jobs:
           set +o pipefail
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" "platforms;android-36" "build-tools;36.0.0" emulator platform-tools "$IMAGE" > /dev/null
 
-      # Without your own key (see README.md), the .apk is signed with a throwaway one. Releases need the real one.
+      # Without your own key (see docs/DEVELOPING.md), the .apk is signed with a throwaway one. Releases need the real one.
       - name: Fetch the signing key
         env:
           KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
